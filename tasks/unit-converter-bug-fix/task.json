@@ -1,0 +1,36 @@
+{
+  "id": "unit-converter-bug-fix",
+  "family": "unit-converter",
+  "version": "1.0.0",
+  "category": "bug_fix",
+  "title": "Fix temperature converter bugs",
+  "summary": "Repair an existing temperature conversion library so Celsius, Fahrenheit, and Kelvin conversions match the specification.",
+  "evaluatorVersion": "1",
+  "promptFile": "prompt.md",
+  "specFile": "spec.md",
+  "languages": {
+    "java": {
+      "buildCommand": "mvn -q -DskipTests compile",
+      "testCommand": "mvn -q test",
+      "sourceRoots": ["src/main"],
+      "hiddenTests": [
+        { "from": "hidden/TemperatureConverterHiddenTest.java", "to": "src/test/java/io/alb/convert/TemperatureConverterHiddenTest.java" }
+      ]
+    },
+    "python": {
+      "env": { "PYTHONPATH": "." },
+      "testCommand": "python3 -m unittest discover -s tests -v",
+      "sourceRoots": ["converter"],
+      "hiddenTests": [
+        { "from": "hidden/test_hidden.py", "to": "tests/test_hidden.py" }
+      ]
+    },
+    "typescript": {
+      "testCommand": "node --experimental-strip-types --test test/*.test.ts",
+      "sourceRoots": ["src"],
+      "hiddenTests": [
+        { "from": "hidden/hidden.test.ts", "to": "test/hidden.test.ts" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "id": "archive-extract",
+  "family": "archive-extract",
+  "version": "1.0.0",
+  "category": "bug_fix",
+  "title": "Secure archive extraction",
+  "summary": "Make archive extraction reject path traversal, absolute paths, and oversized payloads instead of writing arbitrary files.",
+  "evaluatorVersion": "1",
+  "promptFile": "prompt.md",
+  "specFile": "spec.md",
+  "performance": {
+    "kind": "archive",
+    "warmupIterations": 3,
+    "measuredIterations": 10,
+    "maxConcurrency": 1
+  },
+  "languages": {
+    "java": {
+      "setupCommand": null,
+      "buildCommand": "mvn -q -DskipTests compile",
+      "testCommand": "mvn -q test",
+      "performanceCommand": "mvn -q -DskipTests compile exec:java -Dexec.mainClass=io.alb.archive.Bench",
+      "sourceRoots": ["src/main"],
+      "hiddenTests": [
+        { "from": "hidden/ArchiveHiddenTest.java", "to": "src/test/java/io/alb/archive/ArchiveHiddenTest.java" },
+        { "from": "hidden/Bench.java", "to": "src/main/java/io/alb/archive/Bench.java" }
+      ]
+    },
+    "python": {
+      "setupCommand": null,
+      "buildCommand": null,
+      "env": { "PYTHONPATH": "." },
+      "testCommand": "python3 -m unittest discover -s tests -v",
+      "performanceCommand": "python3 hidden_bench.py",
+      "sourceRoots": ["archive"],
+      "hiddenTests": [
+        { "from": "hidden/test_hidden.py", "to": "tests/test_hidden.py" },
+        { "from": "hidden/hidden_bench.py", "to": "hidden_bench.py" }
+      ]
+    },
+    "typescript": {
+      "setupCommand": null,
+      "buildCommand": null,
+      "testCommand": "node --experimental-strip-types --test test/*.test.ts",
+      "performanceCommand": "node --experimental-strip-types bench.ts",
+      "sourceRoots": ["src"],
+      "hiddenTests": [
+        { "from": "hidden/hidden.test.ts", "to": "test/hidden.test.ts" },
+        { "from": "hidden/bench.ts", "to": "bench.ts" }
+      ]
+    }
+  }
+}

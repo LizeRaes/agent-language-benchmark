@@ -1,0 +1,53 @@
+{
+  "id": "order-rules-extension",
+  "family": "order-rules-extension",
+  "version": "1.0.0",
+  "category": "feature_extension",
+  "title": "Order pricing rules extension",
+  "summary": "Extend an order-processing shop with volume discount, coupon, regional tax, and gift-card tax exemption that interact on the same ticket.",
+  "evaluatorVersion": "1",
+  "promptFile": "prompt.md",
+  "specFile": "spec.md",
+  "performance": {
+    "kind": "pricing",
+    "warmupIterations": 5,
+    "measuredIterations": 20,
+    "maxConcurrency": 1
+  },
+  "languages": {
+    "java": {
+      "setupCommand": null,
+      "buildCommand": "mvn -q -DskipTests compile",
+      "testCommand": "mvn -q test",
+      "performanceCommand": "mvn -q -DskipTests compile exec:java -Dexec.mainClass=io.alb.shop.Bench",
+      "sourceRoots": ["src/main"],
+      "hiddenTests": [
+        { "from": "hidden/PricingHiddenTest.java", "to": "src/test/java/io/alb/shop/PricingHiddenTest.java" },
+        { "from": "hidden/Bench.java", "to": "src/main/java/io/alb/shop/Bench.java" }
+      ]
+    },
+    "python": {
+      "setupCommand": null,
+      "buildCommand": null,
+      "env": { "PYTHONPATH": "." },
+      "testCommand": "python3 -m unittest discover -s tests -v",
+      "performanceCommand": "python3 hidden_bench.py",
+      "sourceRoots": ["shop"],
+      "hiddenTests": [
+        { "from": "hidden/test_hidden.py", "to": "tests/test_hidden.py" },
+        { "from": "hidden/hidden_bench.py", "to": "hidden_bench.py" }
+      ]
+    },
+    "typescript": {
+      "setupCommand": null,
+      "buildCommand": null,
+      "testCommand": "node --experimental-strip-types --test test/*.test.ts",
+      "performanceCommand": "node --experimental-strip-types bench.ts",
+      "sourceRoots": ["src"],
+      "hiddenTests": [
+        { "from": "hidden/hidden.test.ts", "to": "test/hidden.test.ts" },
+        { "from": "hidden/bench.ts", "to": "bench.ts" }
+      ]
+    }
+  }
+}

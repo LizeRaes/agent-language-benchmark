@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: agent-language-benchmark
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:sqlite:${alb.data-dir}/alb.sqlite
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 1
+      connection-init-sql: PRAGMA foreign_keys = ON
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: 8080
+
+alb:
+  version: 0.1.0
+  data-dir: ${ALB_DATA_DIR:./data}
+  tasks-dir: ${ALB_TASKS_DIR:./tasks}
+  frontend-dir: ${ALB_FRONTEND_DIR:./frontend/dist}
+  default-timeout: PT20M
+  default-concurrency: 1
+  backup-retention-days: 14
+  attribution: "Agentic Language Benchmark · github.com/lizeraes/agent-language-benchmark"

@@ -1,0 +1,54 @@
+# Secrets and local environment
+.env
+.env.local
+.env.*.local
+*.pem
+*.p12
+*.jks
+credentials.json
+**/secrets/
+
+# Build and tooling
+target/
+.mvn/wrapper/maven-wrapper.jar
+*.class
+*.jar
+*.war
+*.log
+hs_err_pid*
+replay_pid*
+
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+yarn-error.log*
+
+# Generated workspaces and runtime artifacts
+data/
+work/
+artifacts/
+runs/
+workspaces/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+*.swp
+
+# Test output
+frontend/coverage/
+.pytest_cache/
+__pycache__/
+*.pyc

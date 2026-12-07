@@ -1,0 +1,95 @@
+import { useEffect, useState } from "react";
+import { NavLink, Route, Routes } from "react-router-dom";
+import { formatUsd, getJson } from "./api";
+import OverviewPage from "./pages/OverviewPage";
+import SetupPage from "./pages/SetupPage";
+import ResultsPage from "./pages/ResultsPage";
+import RunPage from "./pages/RunPage";
+import AgentsPage from "./pages/AgentsPage";
+import TasksPage from "./pages/TasksPage";
+import LivePage from "./pages/LivePage";
+import RunsPage from "./pages/RunsPage";
+import BatchesPage from "./pages/BatchesPage";
+import PerformancePage from "./pages/PerformancePage";
+
+type TodaySpend = {
+  estimatedCostUsd?: number | null;
+  pricedRuns?: number;
+  unpricedRuns?: number;
+  costNote?: string;
+  day?: string;
+};
+
+export default function App() {
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          Agentic Language Benchmark
+          <span>Local research dashboard</span>
+        </div>
+        <nav>
+          <NavLink to="/" end>Overview</NavLink>
+          <NavLink to="/live"><span className="nav-emoji" aria-hidden="true">👀</span> Live monitor</NavLink>
+          <NavLink to="/runs"><span className="nav-emoji" aria-hidden="true">✅</span> Runs</NavLink>
+          <NavLink to="/batches"><span className="nav-emoji" aria-hidden="true">📦</span> Batches</NavLink>
+          <NavLink to="/tasks"><span className="nav-emoji" aria-hidden="true">🗂️</span> Tasks</NavLink>
+          <NavLink to="/agents"><span className="nav-emoji" aria-hidden="true">🤖</span> Agents</NavLink>
+          <NavLink to="/setup"><span className="nav-play" aria-hidden="true" /><span>Launch batch</span></NavLink>
+          <NavLink to="/performance"><span className="nav-emoji" aria-hidden="true">⏱</span> Performance</NavLink>
+          <NavLink to="/results"><span className="nav-emoji" aria-hidden="true">📊</span> Comparisons</NavLink>
+        </nav>
+        <SidebarSpend />
+      </aside>
+      <main className="main">
+        <Routes>
+          <Route path="/" element={<OverviewPage />} />
+          <Route path="/live" element={<LivePage />} />
+          <Route path="/runs" element={<RunsPage />} />
+          <Route path="/batches" element={<BatchesPage />} />
+          <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/setup" element={<SetupPage />} />
+          <Route path="/performance" element={<PerformancePage />} />
+          <Route path="/results" element={<ResultsPage />} />
+          <Route path="/results/:comparisonId" element={<ResultsPage />} />
+          <Route path="/runs/:id" element={<RunPage />} />
+          <Route path="/agents" element={<AgentsPage />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+function SidebarSpend() {
+  const [spend, setSpend] = useState<TodaySpend | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    function load() {
+      getJson<TodaySpend>("/api/spend/today")
+        .then((next) => {
+          if (!cancelled) setSpend(next);
+        })
+        .catch(() => {
+          /* keep last value */
+        });
+    }
+    load();
+    const id = window.setInterval(load, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  const unpriced = spend?.unpricedRuns ?? 0;
+  return (
+    <div className="sidebar-foot">
+      <div className="sidebar-spend">
+        <strong>{formatUsd(spend?.estimatedCostUsd)}</strong>
+        <span>total est. spent today</span>
+        {unpriced > 0 ? <small>{unpriced} run{unpriced === 1 ? "" : "s"} not priced</small> : null}
+      </div>
+    </div>
+  );
+}

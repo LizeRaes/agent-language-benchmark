@@ -1,0 +1,53 @@
+{
+  "id": "ledger-from-scratch",
+  "family": "ledger",
+  "version": "1.0.0",
+  "category": "from_scratch",
+  "title": "Bank ledger from scratch",
+  "summary": "Implement a small integer-cents account ledger with deposits, withdrawals, transfers, balances, and history.",
+  "evaluatorVersion": "1",
+  "promptFile": "prompt.md",
+  "specFile": "spec.md",
+  "performance": {
+    "kind": "ledger",
+    "warmupIterations": 50,
+    "measuredIterations": 200,
+    "maxConcurrency": 1
+  },
+  "languages": {
+    "java": {
+      "setupCommand": null,
+      "buildCommand": "mvn -q -DskipTests compile",
+      "testCommand": "mvn -q test",
+      "performanceCommand": "mvn -q -DskipTests compile exec:java -Dexec.mainClass=io.alb.ledger.Bench",
+      "sourceRoots": ["src/main"],
+      "hiddenTests": [
+        { "from": "hidden/AccountLedgerHiddenTest.java", "to": "src/test/java/io/alb/ledger/AccountLedgerHiddenTest.java" },
+        { "from": "hidden/Bench.java", "to": "src/main/java/io/alb/ledger/Bench.java" }
+      ]
+    },
+    "python": {
+      "setupCommand": null,
+      "buildCommand": null,
+      "env": { "PYTHONPATH": "." },
+      "testCommand": "python3 -m unittest discover -s tests -v",
+      "performanceCommand": "python3 hidden_bench.py",
+      "sourceRoots": ["ledger"],
+      "hiddenTests": [
+        { "from": "hidden/test_hidden.py", "to": "tests/test_hidden.py" },
+        { "from": "hidden/hidden_bench.py", "to": "hidden_bench.py" }
+      ]
+    },
+    "typescript": {
+      "setupCommand": null,
+      "buildCommand": null,
+      "testCommand": "node --experimental-strip-types --test test/*.test.ts",
+      "performanceCommand": "node --experimental-strip-types bench.ts",
+      "sourceRoots": ["src"],
+      "hiddenTests": [
+        { "from": "hidden/hidden.test.ts", "to": "test/hidden.test.ts" },
+        { "from": "hidden/bench.ts", "to": "bench.ts" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,1 @@
+This repository contains a temperature converter with failing tests. Keep the public API. Fix the conversion bugs so visible and hidden tests pass. Do not rewrite the project from scratch unless a fix requires it. Do not add more tests. Do not fix other things, just solve the bug.

@@ -1,0 +1,128 @@
+package io.github.lizeraes.alb.execution;
+
+import io.github.lizeraes.alb.catalog.LanguageTaskSpec;
+import io.github.lizeraes.alb.catalog.TaskDefinition;
+import io.github.lizeraes.alb.config.AlbProperties;
+import io.github.lizeraes.alb.domain.LanguageId;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Comparator;
+import java.util.stream.Stream;
+
+@Component
+public class WorkspaceService {
+
+    private final AlbProperties properties;
+
+    public WorkspaceService(AlbProperties properties) {
+        this.properties = properties;
+    }
+
+    public Path createAgentWorkspace(String runId, TaskDefinition task, LanguageId language) throws IOException {
+        Path workspace = properties.workspacesDir().resolve(runId).resolve("agent");
+        Files.createDirectories(workspace);
+        Path source = task.languageDir(language);
+        copyTree(source, workspace, path -> !isHiddenPath(source.relativize(path)));
+        gitInit(workspace);
+        return workspace;
+    }
+
+    public Path createEvalWorkspace(String runId, Path agentWorkspace, TaskDefinition task, LanguageId language) throws IOException {
+        Path evalWorkspace = properties.workspacesDir().resolve(runId).resolve("eval");
+        copyTree(agentWorkspace, evalWorkspace, path -> true);
+        LanguageTaskSpec spec = task.requireLanguage(language);
+        Path languageDir = task.languageDir(language);
+        for (LanguageTaskSpec.HiddenTestCopy copy : spec.hiddenTests()) {
+            Path from = languageDir.resolve(copy.from());
+            Path to = evalWorkspace.resolve(copy.to());
+            Files.createDirectories(to.getParent());
+            if (Files.isDirectory(from)) {
+                copyTree(from, to, path -> true);
+            } else if (Files.isRegularFile(from)) {
+                Files.copy(from, to, StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                throw new IOException("Hidden test source missing: " + from);
+            }
+        }
+        return evalWorkspace;
+    }
+
+    public boolean workspaceContainsHiddenTests(Path workspace, TaskDefinition task, LanguageId language) {
+        LanguageTaskSpec spec = task.requireLanguage(language);
+        for (LanguageTaskSpec.HiddenTestCopy copy : spec.hiddenTests()) {
+            if (Files.exists(workspace.resolve(copy.to()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isHiddenPath(Path relative) {
+        String text = relative.toString().replace('\\', '/');
+        return text.equals("hidden") || text.startsWith("hidden/") || text.contains("/hidden/");
+    }
+
+    private void copyTree(Path source, Path destination, java.util.function.Predicate<Path> include) throws IOException {
+        if (!Files.exists(source)) {
+            throw new IOException("Task language directory missing: " + source);
+        }
+        try (Stream<Path> walk = Files.walk(source)) {
+            for (Path path : walk.toList()) {
+                if (!include.test(path)) {
+                    continue;
+                }
+                Path target = destination.resolve(source.relativize(path).toString());
+                if (Files.isDirectory(path)) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.createDirectories(target.getParent());
+                    Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    private void gitInit(Path workspace) {
+        try {
+            new ProcessBuilder("git", "init")
+                    .directory(workspace.toFile())
+                    .redirectErrorStream(true)
+                    .start()
+                    .waitFor();
+            new ProcessBuilder("git", "add", "-A")
+                    .directory(workspace.toFile())
+                    .redirectErrorStream(true)
+                    .start()
+                    .waitFor();
+            new ProcessBuilder("git", "-c", "user.email=benchmark@localhost", "-c", "user.name=Agentic Language Benchmark",
+                    "commit", "--allow-empty", "-m", "Initial task fixture")
+                    .directory(workspace.toFile())
+                    .redirectErrorStream(true)
+                    .start()
+                    .waitFor();
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to initialize git workspace at " + workspace, e);
+        }
+    }
+
+    public void deleteQuietly(Path path) {
+        if (path == null || !Files.exists(path)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(path)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    // best-effort cleanup
+                }
+            });
+        } catch (IOException ignored) {
+            // best-effort cleanup
+        }
+    }
+}

@@ -1,0 +1,53 @@
+{
+  "id": "transaction-pipeline",
+  "family": "transaction-pipeline",
+  "version": "1.0.0",
+  "category": "from_scratch",
+  "title": "Parallel transaction processing",
+  "summary": "Validate millions of transactions, group them by account, and produce deterministic summaries.",
+  "evaluatorVersion": "1",
+  "promptFile": "prompt.md",
+  "specFile": "spec.md",
+  "performance": {
+    "kind": "pipeline",
+    "warmupIterations": 3,
+    "measuredIterations": 5,
+    "maxConcurrency": 1
+  },
+  "languages": {
+    "java": {
+      "setupCommand": null,
+      "buildCommand": "mvn -q -DskipTests compile",
+      "testCommand": "mvn -q test",
+      "performanceCommand": "mvn -q -DskipTests compile exec:java -Dexec.mainClass=io.alb.pipeline.Bench",
+      "sourceRoots": ["src/main"],
+      "hiddenTests": [
+        { "from": "hidden/TransactionPipelineHiddenTest.java", "to": "src/test/java/io/alb/pipeline/TransactionPipelineHiddenTest.java" },
+        { "from": "hidden/Bench.java", "to": "src/main/java/io/alb/pipeline/Bench.java" }
+      ]
+    },
+    "python": {
+      "setupCommand": null,
+      "buildCommand": null,
+      "env": { "PYTHONPATH": "." },
+      "testCommand": "python3 -m unittest discover -s tests -v",
+      "performanceCommand": "python3 hidden_bench.py",
+      "sourceRoots": ["pipeline"],
+      "hiddenTests": [
+        { "from": "hidden/test_hidden.py", "to": "tests/test_hidden.py" },
+        { "from": "hidden/hidden_bench.py", "to": "hidden_bench.py" }
+      ]
+    },
+    "typescript": {
+      "setupCommand": null,
+      "buildCommand": null,
+      "testCommand": "node --experimental-strip-types --test test/*.test.ts",
+      "performanceCommand": "node --experimental-strip-types bench.ts",
+      "sourceRoots": ["src"],
+      "hiddenTests": [
+        { "from": "hidden/hidden.test.ts", "to": "test/hidden.test.ts" },
+        { "from": "hidden/bench.ts", "to": "bench.ts" }
+      ]
+    }
+  }
+}

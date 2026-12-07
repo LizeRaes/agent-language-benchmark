@@ -1,0 +1,14 @@
+{
+  "version": "0.1.0",
+  "tasks": [
+    "ledger-from-scratch",
+    "unit-converter-bug-fix",
+    "csv-stats-feature",
+    "service-aggregator",
+    "transaction-pipeline",
+    "customer-id-refactor",
+    "inventory-oversell",
+    "archive-extract",
+    "order-rules-extension"
+  ]
+}

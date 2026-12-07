@@ -1,0 +1,11 @@
+ALTER TABLE runs ADD COLUMN live_input_tokens INTEGER DEFAULT 0;
+ALTER TABLE runs ADD COLUMN live_output_tokens INTEGER DEFAULT 0;
+ALTER TABLE runs ADD COLUMN live_total_tokens INTEGER DEFAULT 0;
+ALTER TABLE runs ADD COLUMN live_lines_added INTEGER DEFAULT 0;
+ALTER TABLE runs ADD COLUMN live_lines_removed INTEGER DEFAULT 0;
+ALTER TABLE runs ADD COLUMN live_files_changed INTEGER DEFAULT 0;
+ALTER TABLE runs ADD COLUMN live_preview TEXT;
+ALTER TABLE runs ADD COLUMN last_token_at TEXT;
+ALTER TABLE runs ADD COLUMN last_code_at TEXT;
+ALTER TABLE runs ADD COLUMN last_event_at TEXT;
+ALTER TABLE runs ADD COLUMN last_activity_note TEXT;

@@ -1,0 +1,99 @@
+package io.github.lizeraes.alb.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.nio.file.Path;
+import java.time.Duration;
+
+@ConfigurationProperties(prefix = "alb")
+public class AlbProperties {
+
+    private String version = "0.1.0";
+    private Path dataDir = Path.of("data");
+    private Path tasksDir = Path.of("tasks");
+    private Path frontendDir = Path.of("frontend/dist");
+    private Duration defaultTimeout = Duration.ofMinutes(20);
+    private int defaultConcurrency = 1;
+    private int backupRetentionDays = 14;
+    private String attribution = "Agentic Language Benchmark · github.com/lizeraes/agent-language-benchmark";
+
+    public String getVersion() {
+        return version;
+    }
+
+    public void setVersion(String version) {
+        this.version = version;
+    }
+
+    public Path getDataDir() {
+        return dataDir;
+    }
+
+    public void setDataDir(Path dataDir) {
+        this.dataDir = dataDir;
+    }
+
+    public Path getTasksDir() {
+        return tasksDir;
+    }
+
+    public void setTasksDir(Path tasksDir) {
+        this.tasksDir = tasksDir;
+    }
+
+    public Path getFrontendDir() {
+        return frontendDir;
+    }
+
+    public void setFrontendDir(Path frontendDir) {
+        this.frontendDir = frontendDir;
+    }
+
+    public Duration getDefaultTimeout() {
+        return defaultTimeout;
+    }
+
+    public void setDefaultTimeout(Duration defaultTimeout) {
+        this.defaultTimeout = defaultTimeout;
+    }
+
+    public int getDefaultConcurrency() {
+        return defaultConcurrency;
+    }
+
+    public void setDefaultConcurrency(int defaultConcurrency) {
+        this.defaultConcurrency = defaultConcurrency;
+    }
+
+    public String getAttribution() {
+        return attribution;
+    }
+
+    public void setAttribution(String attribution) {
+        this.attribution = attribution;
+    }
+
+    public int getBackupRetentionDays() {
+        return backupRetentionDays;
+    }
+
+    public void setBackupRetentionDays(int backupRetentionDays) {
+        this.backupRetentionDays = Math.max(1, backupRetentionDays);
+    }
+
+    public Path databaseFile() {
+        return dataDir.resolve("alb.sqlite");
+    }
+
+    public Path backupsDir() {
+        return dataDir.resolve("backups");
+    }
+
+    public Path artifactsDir() {
+        return dataDir.resolve("artifacts");
+    }
+
+    public Path workspacesDir() {
+        return dataDir.resolve("workspaces");
+    }
+}

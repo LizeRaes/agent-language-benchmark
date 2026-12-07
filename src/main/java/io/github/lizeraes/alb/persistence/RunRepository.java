@@ -1,0 +1,727 @@
+package io.github.lizeraes.alb.persistence;
+
+import io.github.lizeraes.alb.domain.MetricValue;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+@Repository
+public class RunRepository {
+
+    private final JdbcClient jdbc;
+
+    public RunRepository(JdbcClient jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public void insertExperiment(String id, String name, String summary, String description, String requestJson, int planned, int concurrency, int batchNumber) {
+        Instant now = Instant.now();
+        jdbc.sql("""
+                        INSERT INTO experiments(id, created_at, updated_at, status, name, summary, description, request_json, planned_attempts, concurrency, batch_number)
+                        VALUES (:id, :created, :updated, 'queued', :name, :summary, :description, :request, :planned, :concurrency, :batch_number)
+                        """)
+                .param("id", id)
+                .param("created", now.toString())
+                .param("updated", now.toString())
+                .param("name", name)
+                .param("summary", summary)
+                .param("description", description)
+                .param("request", requestJson)
+                .param("planned", planned)
+                .param("concurrency", concurrency)
+                .param("batch_number", batchNumber)
+                .update();
+    }
+
+    public void updateExperimentStatus(String id, String status, String error) {
+        jdbc.sql("""
+                        UPDATE experiments SET status = :status, updated_at = :updated, error = :error,
+                            started_at = COALESCE(started_at, :updated),
+                            finished_at = CASE WHEN :status IN ('succeeded','failed','cancelled','timed_out') THEN :updated ELSE finished_at END
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("status", status)
+                .param("updated", Instant.now().toString())
+                .param("error", error)
+                .update();
+    }
+
+    public void insertRun(Map<String, Object> fields) {
+        jdbc.sql("""
+                        INSERT INTO runs(id, experiment_id, task_id, task_family, task_version, category, language, agent, model,
+                                         tooling_profile, attempt_number, run_number, batch_run_number, status, created_at, config_json, environment_json,
+                                         prompt_text, workspace_path)
+                        VALUES (:id, :experiment_id, :task_id, :task_family, :task_version, :category, :language, :agent, :model,
+                                :tooling_profile, :attempt_number, :run_number, :batch_run_number, :status, :created_at, :config_json, :environment_json,
+                                :prompt_text, :workspace_path)
+                        """)
+                .params(fields)
+                .update();
+    }
+
+    public int nextRunNumber() {
+        return maxPlusOne("SELECT COALESCE(MAX(run_number), 0) AS n FROM runs");
+    }
+
+    public boolean agentHasSuccessfulRun(String agent) {
+        if (!notBlank(agent)) {
+            return false;
+        }
+        return !jdbc.sql("""
+                        SELECT id
+                        FROM runs
+                        WHERE agent = :agent_id
+                          AND COALESCE(archived, 0) = 0
+                          AND status = 'succeeded'
+                        LIMIT 1
+                        """)
+                .param("agent_id", agent)
+                .query()
+                .listOfRows()
+                .isEmpty();
+    }
+
+    public int nextBatchNumber() {
+        return maxPlusOne("SELECT COALESCE(MAX(batch_number), 0) AS n FROM experiments");
+    }
+
+    public int nextBatchRunNumber(String experimentId) {
+        Map<String, Object> row = jdbc.sql("""
+                        SELECT COALESCE(MAX(batch_run_number), 0) AS n
+                        FROM runs
+                        WHERE experiment_id = :experiment_id
+                        """)
+                .param("experiment_id", experimentId)
+                .query()
+                .singleRow();
+        return asInt(row.get("n")) + 1;
+    }
+
+    public void updateRun(String id, Map<String, Object> fields) {
+        StringBuilder sql = new StringBuilder("UPDATE runs SET ");
+        boolean first = true;
+        Map<String, Object> params = new LinkedHashMap<>(fields);
+        params.put("id", id);
+        for (String key : fields.keySet()) {
+            if (!first) {
+                sql.append(", ");
+            }
+            sql.append(key).append(" = :").append(key);
+            first = false;
+        }
+        sql.append(" WHERE id = :id");
+        jdbc.sql(sql.toString()).params(params).update();
+    }
+
+    public void replaceMetrics(String runId, List<MetricValue> metrics) {
+        jdbc.sql("DELETE FROM metrics WHERE run_id = :id").param("id", runId).update();
+        for (MetricValue metric : metrics) {
+            jdbc.sql("""
+                            INSERT INTO metrics(run_id, name, value, unit, source, explanation)
+                            VALUES (:run_id, :name, :value, :unit, :source, :explanation)
+                            """)
+                    .param("run_id", runId)
+                    .param("name", metric.name())
+                    .param("value", metric.value())
+                    .param("unit", metric.unit())
+                    .param("source", metric.source().id())
+                    .param("explanation", metric.explanation())
+                    .update();
+        }
+    }
+
+    public void insertEvent(String runId, int seq, String type, String payload) {
+        jdbc.sql("""
+                        INSERT INTO events(run_id, seq, ts, type, payload_json)
+                        VALUES (:run_id, :seq, :ts, :type, :payload)
+                        """)
+                .param("run_id", runId)
+                .param("seq", seq)
+                .param("ts", Instant.now().toString())
+                .param("type", type)
+                .param("payload", payload)
+                .update();
+    }
+
+    public void upsertArtifact(String runId, String kind, String path, String mediaType, long bytes, String sha256) {
+        jdbc.sql("""
+                        INSERT INTO artifacts(run_id, kind, path, media_type, bytes, sha256)
+                        VALUES (:run_id, :kind, :path, :media_type, :bytes, :sha256)
+                        ON CONFLICT(run_id, kind) DO UPDATE SET path = excluded.path, media_type = excluded.media_type,
+                            bytes = excluded.bytes, sha256 = excluded.sha256
+                        """)
+                .param("run_id", runId)
+                .param("kind", kind)
+                .param("path", path)
+                .param("media_type", mediaType)
+                .param("bytes", bytes)
+                .param("sha256", sha256)
+                .update();
+    }
+
+    public Optional<Map<String, Object>> findExperiment(String id) {
+        return firstRow(jdbc.sql("""
+                        SELECT e.*,
+                               COALESCE(c.run_count, 0) AS run_count,
+                               COALESCE(c.successes, 0) AS successes,
+                               COALESCE(c.completed, 0) AS completed,
+                               COALESCE(c.active_runs, 0) AS active_runs,
+                               COALESCE(c.invalid_runs, 0) AS invalid_runs,
+                               COALESCE(c.archived_runs, 0) AS archived_runs
+                        FROM experiments e
+                        LEFT JOIN (
+                            SELECT experiment_id,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS run_count,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 AND success = 1 THEN 1 ELSE 0 END) AS successes,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('succeeded','failed') THEN 1 ELSE 0 END) AS completed,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('queued','preparing','agent_running','evaluating') THEN 1 ELSE 0 END) AS active_runs,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status = 'invalid' THEN 1 ELSE 0 END) AS invalid_runs,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 1 THEN 1 ELSE 0 END) AS archived_runs
+                            FROM runs
+                            GROUP BY experiment_id
+                        ) c ON c.experiment_id = e.id
+                        WHERE e.id = :id
+                        """)
+                .param("id", id)
+                .query()
+                .listOfRows());
+    }
+
+    public List<Map<String, Object>> listExperiments() {
+        return jdbc.sql("""
+                        SELECT e.*,
+                               COALESCE(c.run_count, 0) AS run_count,
+                               COALESCE(c.successes, 0) AS successes,
+                               COALESCE(c.completed, 0) AS completed,
+                               COALESCE(c.active_runs, 0) AS active_runs,
+                               COALESCE(c.invalid_runs, 0) AS invalid_runs,
+                               COALESCE(c.archived_runs, 0) AS archived_runs
+                        FROM experiments e
+                        LEFT JOIN (
+                            SELECT experiment_id,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS run_count,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 AND success = 1 THEN 1 ELSE 0 END) AS successes,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('succeeded','failed') THEN 1 ELSE 0 END) AS completed,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('queued','preparing','agent_running','evaluating') THEN 1 ELSE 0 END) AS active_runs,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status = 'invalid' THEN 1 ELSE 0 END) AS invalid_runs,
+                                   SUM(CASE WHEN COALESCE(archived, 0) = 1 THEN 1 ELSE 0 END) AS archived_runs
+                            FROM runs
+                            GROUP BY experiment_id
+                        ) c ON c.experiment_id = e.id
+                        ORDER BY e.created_at DESC
+                        """)
+                .query()
+                .listOfRows();
+    }
+
+    public List<Map<String, Object>> spendInputs(String experimentId) {
+        return spendInputs(experimentId, null);
+    }
+
+    public List<Map<String, Object>> spendInputsSince(Instant start) {
+        return spendInputs(null, start);
+    }
+
+    private List<Map<String, Object>> spendInputs(String experimentId, Instant since) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT r.experiment_id AS experiment_id,
+                       r.id AS run_id,
+                       r.agent AS agent,
+                       COALESCE(NULLIF(r.model_snapshot, ''), NULLIF(r.model, '')) AS model,
+                       MAX(
+                           COALESCE((SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.input' LIMIT 1), 0),
+                           COALESCE(r.live_input_tokens, 0)
+                       ) AS input_tokens,
+                       MAX(
+                           COALESCE((SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.output' LIMIT 1), 0),
+                           COALESCE(r.live_output_tokens, 0)
+                       ) AS output_tokens,
+                       MAX(
+                           COALESCE((SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.cached' LIMIT 1), 0),
+                           COALESCE(r.live_cached_tokens, 0)
+                       ) AS cached_tokens
+                FROM runs r
+                WHERE COALESCE(r.archived, 0) = 0
+                """);
+        Map<String, Object> params = new LinkedHashMap<>();
+        if (experimentId != null && !experimentId.isBlank()) {
+            sql.append(" AND r.experiment_id = :experiment_id");
+            params.put("experiment_id", experimentId);
+        }
+        if (since != null) {
+            sql.append(" AND COALESCE(r.started_at, r.created_at) >= :since");
+            params.put("since", since.toString());
+        }
+        var query = jdbc.sql(sql.toString());
+        for (Map.Entry<String, Object> entry : params.entrySet()) {
+            query = query.param(entry.getKey(), entry.getValue());
+        }
+        return query.query().listOfRows();
+    }
+
+    public Optional<Map<String, Object>> findRun(String id) {
+        return firstRow(jdbc.sql("""
+                        SELECT r.*, e.batch_number, e.name AS experiment_name
+                        FROM runs r
+                        LEFT JOIN experiments e ON e.id = r.experiment_id
+                        WHERE r.id = :id
+                        """)
+                .param("id", id)
+                .query()
+                .listOfRows());
+    }
+
+    public List<Map<String, Object>> listRuns(String experimentId, String taskId, String language, String agent, String model, String category) {
+        return listRuns(experimentId, taskId, language, agent, model, category, false, null);
+    }
+
+    public List<Map<String, Object>> listRuns(String experimentId, String taskId, String language, String agent, String model, String category, boolean includeArchived) {
+        return listRuns(experimentId, taskId, language, agent, model, category, includeArchived, null);
+    }
+
+    public List<Map<String, Object>> listRuns(
+            String experimentId,
+            String taskId,
+            String language,
+            String agent,
+            String model,
+            String category,
+            boolean includeArchived,
+            String comparisonId
+    ) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT r.*, e.batch_number, e.name AS experiment_name
+                FROM runs r
+                LEFT JOIN experiments e ON e.id = r.experiment_id
+                WHERE 1=1
+                """);
+        Map<String, Object> params = new LinkedHashMap<>();
+        if (!includeArchived) {
+            sql.append(" AND COALESCE(r.archived, 0) = 0");
+        }
+        if (notBlank(comparisonId)) {
+            sql.append("""
+                     AND r.id IN (
+                        SELECT run_id FROM comparison_runs WHERE comparison_id = :comparison_id
+                     )
+                    """);
+            params.put("comparison_id", comparisonId);
+        } else if (notBlank(experimentId)) {
+            sql.append(" AND r.experiment_id = :experiment_id");
+            params.put("experiment_id", experimentId);
+        }
+        if (notBlank(taskId)) {
+            sql.append(" AND r.task_id = :task_id");
+            params.put("task_id", taskId);
+        }
+        if (notBlank(language)) {
+            sql.append(" AND r.language = :language");
+            params.put("language", language);
+        }
+        if (notBlank(agent)) {
+            sql.append(" AND r.agent = :agent");
+            params.put("agent", agent);
+        }
+        if (notBlank(model)) {
+            sql.append(" AND r.model = :model");
+            params.put("model", model);
+        }
+        if (notBlank(category)) {
+            sql.append(" AND r.category = :category");
+            params.put("category", category);
+        }
+        sql.append(" ORDER BY r.created_at DESC");
+        return jdbc.sql(sql.toString()).params(params).query().listOfRows();
+    }
+
+    public List<Map<String, Object>> metricsFor(String runId) {
+        return jdbc.sql("SELECT * FROM metrics WHERE run_id = :id ORDER BY name")
+                .param("id", runId)
+                .query()
+                .listOfRows();
+    }
+
+    public List<Map<String, Object>> eventsFor(String runId) {
+        return jdbc.sql("SELECT * FROM events WHERE run_id = :id ORDER BY seq")
+                .param("id", runId)
+                .query()
+                .listOfRows();
+    }
+
+    public List<Map<String, Object>> artifactsFor(String runId) {
+        return jdbc.sql("SELECT * FROM artifacts WHERE run_id = :id ORDER BY kind")
+                .param("id", runId)
+                .query()
+                .listOfRows();
+    }
+
+    public List<Map<String, Object>> allMetrics() {
+        return jdbc.sql("SELECT * FROM metrics").query().listOfRows();
+    }
+
+    public Map<String, Object> overview() {
+        Map<String, Object> row = jdbc.sql("""
+                        SELECT
+                          SUM(CASE WHEN COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS total_runs,
+                          SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('queued','preparing','agent_running','evaluating') THEN 1 ELSE 0 END) AS active_runs,
+                          SUM(CASE WHEN COALESCE(archived, 0) = 0 AND success = 1 THEN 1 ELSE 0 END) AS successes,
+                          SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('succeeded','failed') THEN 1 ELSE 0 END) AS completed,
+                          SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status = 'invalid' THEN 1 ELSE 0 END) AS invalid_runs
+                        FROM runs
+                        """)
+                .query()
+                .singleRow();
+        return row;
+    }
+
+    public List<String> activeExperimentIds() {
+        return jdbc.sql("SELECT id FROM experiments WHERE status IN ('queued','running','paused')")
+                .query(String.class)
+                .list();
+    }
+
+    public List<Map<String, Object>> inFlightRuns() {
+        return jdbc.sql("""
+                        SELECT * FROM runs
+                        WHERE status IN ('preparing', 'agent_running', 'evaluating')
+                        ORDER BY created_at
+                        """)
+                .query()
+                .listOfRows();
+    }
+
+    public int interruptInFlight(String error) {
+        Instant now = Instant.now();
+        return jdbc.sql("""
+                        UPDATE runs
+                        SET status = 'infrastructure_error',
+                            failure_kind = 'infrastructure',
+                            error = :error,
+                            finished_at = :finished,
+                            last_activity_note = :note
+                        WHERE status IN ('preparing', 'agent_running', 'evaluating')
+                        """)
+                .param("error", error)
+                .param("finished", now.toString())
+                .param("note", error)
+                .update();
+    }
+
+    public List<Map<String, Object>> queuedRuns(String experimentId) {
+        return jdbc.sql("SELECT * FROM runs WHERE experiment_id = :id AND status = 'queued' ORDER BY created_at")
+                .param("id", experimentId)
+                .query()
+                .listOfRows();
+    }
+
+    public void updateExperimentMeta(String id, String name, String description) {
+        jdbc.sql("""
+                        UPDATE experiments
+                        SET name = :name, description = :description, updated_at = :updated
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("name", name)
+                .param("description", description)
+                .param("updated", Instant.now().toString())
+                .update();
+    }
+
+    public void assignRuns(String experimentId, List<String> runIds) {
+        for (String runId : runIds) {
+            Map<String, Object> existing = findRun(runId).orElse(null);
+            if (existing != null && experimentId.equals(String.valueOf(existing.get("experiment_id")))
+                    && asInt(existing.get("batch_run_number")) > 0) {
+                continue;
+            }
+            jdbc.sql("""
+                            UPDATE runs
+                            SET experiment_id = :experiment_id, batch_run_number = :batch_run_number
+                            WHERE id = :id
+                            """)
+                    .param("experiment_id", experimentId)
+                    .param("batch_run_number", nextBatchRunNumber(experimentId))
+                    .param("id", runId)
+                    .update();
+        }
+        recountExperiment(experimentId);
+    }
+
+    public void recountExperiment(String experimentId) {
+        jdbc.sql("""
+                        UPDATE experiments SET planned_attempts = (
+                            SELECT COUNT(*) FROM runs WHERE experiment_id = :id AND COALESCE(archived, 0) = 0
+                        ), updated_at = :updated
+                        WHERE id = :id
+                        """)
+                .param("id", experimentId)
+                .param("updated", Instant.now().toString())
+                .update();
+    }
+
+    public void archiveRuns(List<String> runIds, String comment) {
+        Instant now = Instant.now();
+        for (String runId : runIds) {
+            jdbc.sql("""
+                            UPDATE runs SET archived = 1, archived_at = :ts, archive_comment = :comment
+                            WHERE id = :id
+                            """)
+                    .param("id", runId)
+                    .param("ts", now.toString())
+                    .param("comment", comment)
+                    .update();
+        }
+    }
+
+    public void unarchiveRun(String runId) {
+        jdbc.sql("UPDATE runs SET archived = 0, archived_at = NULL, archive_comment = NULL WHERE id = :id")
+                .param("id", runId)
+                .update();
+    }
+
+    public void insertComparison(String id, String batchId, String name, String description, String summary, String requestJson) {
+        Instant now = Instant.now();
+        jdbc.sql("""
+                        INSERT INTO comparisons(id, batch_id, created_at, updated_at, name, description, summary, request_json)
+                        VALUES (:id, :batch_id, :created, :updated, :name, :description, :summary, :request)
+                        """)
+                .param("id", id)
+                .param("batch_id", batchId)
+                .param("created", now.toString())
+                .param("updated", now.toString())
+                .param("name", name)
+                .param("description", description)
+                .param("summary", summary)
+                .param("request", requestJson)
+                .update();
+    }
+
+    public void addExperimentRunsToComparison(String comparisonId, String experimentId) {
+        jdbc.sql("""
+                        INSERT INTO comparison_runs(comparison_id, run_id)
+                        SELECT :comparison_id, id
+                        FROM runs
+                        WHERE experiment_id = :experiment_id
+                        ON CONFLICT(comparison_id, run_id) DO NOTHING
+                        """)
+                .param("comparison_id", comparisonId)
+                .param("experiment_id", experimentId)
+                .update();
+        touchComparison(comparisonId);
+    }
+
+    public void addRunsToComparison(String comparisonId, List<String> runIds) {
+        LinkedHashSet<String> unique = new LinkedHashSet<>();
+        for (String runId : runIds) {
+            if (runId != null && !runId.isBlank()) {
+                unique.add(runId);
+            }
+        }
+        for (String runId : unique) {
+            jdbc.sql("""
+                            INSERT INTO comparison_runs(comparison_id, run_id)
+                            VALUES (:comparison_id, :run_id)
+                            ON CONFLICT(comparison_id, run_id) DO NOTHING
+                            """)
+                    .param("comparison_id", comparisonId)
+                    .param("run_id", runId)
+                    .update();
+        }
+        touchComparison(comparisonId);
+    }
+
+    public int countComparisonRuns(String comparisonId) {
+        Map<String, Object> row = jdbc.sql("SELECT COUNT(*) AS n FROM comparison_runs WHERE comparison_id = :id")
+                .param("id", comparisonId)
+                .query()
+                .singleRow();
+        return asInt(row.get("n"));
+    }
+
+    private void touchComparison(String comparisonId) {
+        jdbc.sql("UPDATE comparisons SET updated_at = :updated WHERE id = :id")
+                .param("id", comparisonId)
+                .param("updated", Instant.now().toString())
+                .update();
+    }
+
+    public void updateComparisonMeta(String id, String name, String description) {
+        jdbc.sql("""
+                        UPDATE comparisons
+                        SET name = :name, description = :description, updated_at = :updated
+                        WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("name", name)
+                .param("description", description)
+                .param("updated", Instant.now().toString())
+                .update();
+    }
+
+    public Optional<Map<String, Object>> findComparison(String id) {
+        return firstRow(jdbc.sql(comparisonSelect() + " WHERE c.id = :id")
+                .param("id", id)
+                .query()
+                .listOfRows());
+    }
+
+    public List<Map<String, Object>> listComparisons() {
+        return jdbc.sql(comparisonSelect() + " WHERE c.batch_id IS NULL ORDER BY c.created_at DESC")
+                .query()
+                .listOfRows();
+    }
+
+    private String comparisonSelect() {
+        return """
+                SELECT c.*,
+                       e.batch_number,
+                       COALESCE(e.status, 'open') AS status,
+                       COALESCE(s.run_count, 0) AS run_count,
+                       COALESCE(s.successes, 0) AS successes,
+                       COALESCE(s.completed, 0) AS completed,
+                       COALESCE(s.active_runs, 0) AS active_runs,
+                       COALESCE(s.invalid_runs, 0) AS invalid_runs,
+                       COALESCE(s.archived_runs, 0) AS archived_runs
+                FROM comparisons c
+                LEFT JOIN experiments e ON e.id = COALESCE(c.batch_id, c.id)
+                LEFT JOIN (
+                    SELECT cr.comparison_id,
+                           SUM(CASE WHEN COALESCE(r.archived, 0) = 0 THEN 1 ELSE 0 END) AS run_count,
+                           SUM(CASE WHEN COALESCE(r.archived, 0) = 0 AND r.success = 1 THEN 1 ELSE 0 END) AS successes,
+                           SUM(CASE WHEN COALESCE(r.archived, 0) = 0 AND r.status IN ('succeeded','failed') THEN 1 ELSE 0 END) AS completed,
+                           SUM(CASE WHEN COALESCE(r.archived, 0) = 0 AND r.status IN ('queued','preparing','agent_running','evaluating') THEN 1 ELSE 0 END) AS active_runs,
+                           SUM(CASE WHEN COALESCE(r.archived, 0) = 0 AND r.status = 'invalid' THEN 1 ELSE 0 END) AS invalid_runs,
+                           SUM(CASE WHEN COALESCE(r.archived, 0) = 1 THEN 1 ELSE 0 END) AS archived_runs
+                    FROM comparison_runs cr
+                    JOIN runs r ON r.id = cr.run_id
+                    GROUP BY cr.comparison_id
+                ) s ON s.comparison_id = c.id
+                """;
+    }
+
+    public void insertPerfSession(Map<String, Object> fields) {
+        jdbc.sql("""
+                        INSERT INTO perf_sessions(id, run_id, created_at, finished_at, status, settings_json, tracks, error, stdout_path)
+                        VALUES (:id, :run_id, :created_at, :finished_at, :status, :settings_json, :tracks, :error, :stdout_path)
+                        """)
+                .params(fields)
+                .update();
+    }
+
+    public void updatePerfSession(String id, Map<String, Object> fields) {
+        StringBuilder sql = new StringBuilder("UPDATE perf_sessions SET ");
+        boolean first = true;
+        Map<String, Object> params = new LinkedHashMap<>(fields);
+        params.put("id", id);
+        for (String key : fields.keySet()) {
+            if (!first) {
+                sql.append(", ");
+            }
+            sql.append(key).append(" = :").append(key);
+            first = false;
+        }
+        sql.append(" WHERE id = :id");
+        jdbc.sql(sql.toString()).params(params).update();
+    }
+
+    public void replacePerfMetrics(String sessionId, List<MetricValue> metrics) {
+        jdbc.sql("DELETE FROM perf_metrics WHERE session_id = :id").param("id", sessionId).update();
+        for (MetricValue metric : metrics) {
+            Integer n = parseCount(metric.explanation());
+            jdbc.sql("""
+                            INSERT INTO perf_metrics(session_id, name, value, unit, n, source, explanation)
+                            VALUES (:session_id, :name, :value, :unit, :n, :source, :explanation)
+                            """)
+                    .param("session_id", sessionId)
+                    .param("name", metric.name())
+                    .param("value", metric.value())
+                    .param("unit", metric.unit())
+                    .param("n", n)
+                    .param("source", metric.source().id())
+                    .param("explanation", metric.explanation())
+                    .update();
+        }
+    }
+
+    public List<Map<String, Object>> perfSessionsForRun(String runId) {
+        return jdbc.sql("SELECT * FROM perf_sessions WHERE run_id = :id ORDER BY created_at DESC")
+                .param("id", runId)
+                .query()
+                .listOfRows();
+    }
+
+    public List<Map<String, Object>> perfSessionsForRuns(List<String> runIds) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (runIds == null) {
+            return rows;
+        }
+        for (String runId : runIds) {
+            rows.addAll(perfSessionsForRun(runId));
+        }
+        return rows;
+    }
+
+    public List<Map<String, Object>> perfMetricsForSession(String sessionId) {
+        return jdbc.sql("SELECT * FROM perf_metrics WHERE session_id = :id ORDER BY name")
+                .param("id", sessionId)
+                .query()
+                .listOfRows();
+    }
+
+    public List<String> observedRuntimeMetricNames() {
+        List<Map<String, Object>> rows = jdbc.sql("""
+                        SELECT DISTINCT name FROM metrics WHERE name LIKE 'runtime.%' OR name LIKE 'track.%'
+                        UNION
+                        SELECT DISTINCT name FROM perf_metrics WHERE name LIKE 'runtime.%' OR name LIKE 'track.%'
+                        ORDER BY 1
+                        """)
+                .query()
+                .listOfRows();
+        List<String> names = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (row.get("name") != null) {
+                names.add(String.valueOf(row.get("name")));
+            }
+        }
+        return names;
+    }
+
+    private static Integer parseCount(String explanation) {
+        if (explanation == null) {
+            return null;
+        }
+        if (explanation.startsWith("n=")) {
+            try {
+                return Integer.parseInt(explanation.substring(2).split("\\s")[0]);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private int maxPlusOne(String sql) {
+        Map<String, Object> row = jdbc.sql(sql).query().singleRow();
+        return asInt(row.get("n")) + 1;
+    }
+
+    private int asInt(Object value) {
+        return value instanceof Number number ? number.intValue() : 0;
+    }
+
+    private boolean notBlank(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private Optional<Map<String, Object>> firstRow(List<Map<String, Object>> rows) {
+        return rows.stream().findFirst();
+    }
+}

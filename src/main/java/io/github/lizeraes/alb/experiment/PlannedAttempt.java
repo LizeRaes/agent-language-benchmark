@@ -1,0 +1,16 @@
+package io.github.lizeraes.alb.experiment;
+
+import io.github.lizeraes.alb.domain.AgentId;
+import io.github.lizeraes.alb.domain.LanguageId;
+import io.github.lizeraes.alb.domain.ToolingProfile;
+
+public record PlannedAttempt(
+        String taskId,
+        LanguageId language,
+        AgentId agent,
+        String model,
+        ToolingProfile toolingProfile,
+        int attemptNumber,
+        boolean agentOptimized
+) {
+}
