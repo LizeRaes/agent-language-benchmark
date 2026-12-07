@@ -63,7 +63,7 @@ public record PerformanceSettings(
 
     public static PerformanceSettings fromNode(JsonNode node) {
         if (node == null || !node.isObject()) {
-            return defaults();
+            return disabled();
         }
         boolean enabled = !node.path("enabled").isBoolean() || node.path("enabled").asBoolean(true);
         List<String> tracks = new ArrayList<>();

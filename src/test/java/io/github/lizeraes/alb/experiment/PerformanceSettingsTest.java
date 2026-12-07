@@ -54,6 +54,12 @@ class PerformanceSettingsTest {
     }
 
     @Test
+    void missingRequestNodeDoesNotEnableHarness() {
+        assertFalse(PerformanceSettings.fromNode(null).enabled());
+        assertFalse(PerformanceSettings.disabled().enabled());
+    }
+
+    @Test
     void parsesFromRequestJson() {
         JsonMapper mapper = JsonMapper.builder().build();
         PerformanceSettings settings = PerformanceSettings.fromNode(mapper.readTree("""

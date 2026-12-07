@@ -30,6 +30,9 @@ export function ExplorePanel({
   const [chart, setChart] = useState<ChartType>("bar");
   const [scale, setScale] = useState<"linear" | "log">(focusMetric.includes("tokens") || focusMetric.includes("runtime") ? "log" : "linear");
   const meta = report.metrics.find((item) => item.id === focusMetric);
+  const metricPeers = report.interaction.map((point) => valueOf(point, focusMetric, valueMode));
+  const axisPeers = scale === "log" ? undefined : metricPeers;
+  const formatFocus = (value: number | string) => formatMetric(focusMetric, Number(value), false, axisPeers);
   const allPassed = report.dataset.selectedRuns > 0 && report.dataset.successfulRuns === report.dataset.selectedRuns;
   const hideSuccessChart = focusMetric === "success_rate" && allPassed && chart === "bar";
 
@@ -97,8 +100,8 @@ export function ExplorePanel({
               <LineChart data={lineData} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
                 <CartesianGrid stroke="#2a3542" />
                 <XAxis dataKey="language" stroke="#93a4b5" />
-                <YAxis stroke="#93a4b5" width={72} scale={scale} domain={scale === "log" ? [1, "auto"] : ["auto", "auto"]} tickFormatter={(value) => formatMetric(focusMetric, Number(value))} />
-                <Tooltip formatter={(value) => formatMetric(focusMetric, Number(value))} />
+                <YAxis stroke="#93a4b5" width={88} scale={scale} domain={scale === "log" ? [1, "auto"] : ["auto", "auto"]} tickFormatter={formatFocus} />
+                <Tooltip formatter={(value) => formatFocus(Number(value))} />
                 <Legend />
                 {agents.map((agent) => (
                   <Line key={agent} type="monotone" dataKey={agent} name={shortAgent(agent)} stroke={AGENT_COLORS[agent] || "#3d9cf0"} connectNulls={false} dot />
@@ -115,8 +118,8 @@ export function ExplorePanel({
             <ResponsiveContainer width="100%" height={360}>
               <ComposedChart margin={{ top: 16, right: 16, left: 8, bottom: 8 }}>
                 <CartesianGrid stroke="#2a3542" />
-                <XAxis type="number" dataKey="x" stroke="#93a4b5" scale={scale} domain={scale === "log" ? [1, "auto"] : ["auto", "auto"]} tickFormatter={(value) => formatMetric(report.pareto.xMetric, Number(value))} />
-                <YAxis type="number" dataKey="y" stroke="#93a4b5" width={72} tickFormatter={(value) => formatMetric(report.pareto.yMetric, Number(value))} />
+                <XAxis type="number" dataKey="x" stroke="#93a4b5" scale={scale} domain={scale === "log" ? [1, "auto"] : ["auto", "auto"]} tickFormatter={(value) => formatMetric(report.pareto.xMetric, Number(value), false, scale === "log" ? undefined : scatter.map((point) => point.x))} />
+                <YAxis type="number" dataKey="y" stroke="#93a4b5" width={88} tickFormatter={(value) => formatMetric(report.pareto.yMetric, Number(value), false, scatter.map((point) => point.y))} />
                 <Tooltip labelFormatter={(_, payload) => payload?.[0]?.payload?.label || ""} />
                 <Legend />
                 {agents.map((agent) => (
@@ -135,9 +138,9 @@ export function ExplorePanel({
             <ResponsiveContainer width="100%" height={360}>
               <BarChart data={barData} layout="vertical" margin={{ top: 8, right: 24, left: 8, bottom: 8 }}>
                 <CartesianGrid stroke="#2a3542" />
-                <XAxis type="number" stroke="#93a4b5" scale={scale} domain={scale === "log" ? [1, "auto"] : ["auto", "auto"]} tickFormatter={(value) => formatMetric(focusMetric, Number(value))} />
+                <XAxis type="number" stroke="#93a4b5" scale={scale} domain={scale === "log" ? [1, "auto"] : ["auto", "auto"]} tickFormatter={formatFocus} />
                 <YAxis type="category" dataKey="key" stroke="#93a4b5" width={110} />
-                <Tooltip formatter={(value) => formatMetric(focusMetric, Number(value))} />
+                <Tooltip formatter={(value) => formatFocus(Number(value))} />
                 <Legend />
                 <Bar dataKey="raw" name="Raw pooled" fill="#6f8193" />
                 <Bar dataKey="adjusted" name="Standardized mean" fill="#3d9cf0" />
@@ -192,6 +195,7 @@ export function ExplorePanel({
 function HeatMini({ report, metric, mode }: { report: AnalyzeReport; metric: string; mode: "adjusted" | "raw" }) {
   const agents = unique(report.interaction.map((point) => point.agent));
   const languages = unique(report.interaction.map((point) => point.language));
+  const peers = report.interaction.map((point) => valueOf(point, metric, mode));
   return (
     <div className="al-matrix heat" style={{ gridTemplateColumns: `120px repeat(${Math.max(1, languages.length)}, minmax(88px, 1fr))` }}>
       <div />
@@ -204,7 +208,7 @@ function HeatMini({ report, metric, mode }: { report: AnalyzeReport; metric: str
             const value = point ? valueOf(point, metric, mode) : null;
             return (
               <div key={`${agent}-${language}`} className={`al-cell ${point?.missing ? "missing" : ""}`}>
-                {value == null ? "—" : formatMetric(metric, value)}
+                {value == null ? "—" : formatMetric(metric, value, false, peers)}
                 <small>n={point?.runs ?? 0}</small>
               </div>
             );

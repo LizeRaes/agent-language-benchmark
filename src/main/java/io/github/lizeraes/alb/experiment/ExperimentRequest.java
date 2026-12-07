@@ -38,7 +38,7 @@ public record ExperimentRequest(
             }
         }
         if (performance == null) {
-            performance = PerformanceSettings.defaults();
+            performance = PerformanceSettings.disabled();
         }
     }
 }

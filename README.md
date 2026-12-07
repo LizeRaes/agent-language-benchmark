@@ -55,7 +55,7 @@ Use **Overview** for the agent × language heatmap (time, cost, lines changed, t
 
 ### 7. Measure generated-code performance
 
-Code has to exist first. Open **Performance** (sidebar), or the **Performance** tab on a comparison. Pick some batches, runs, or comparison, set harness parameters, and measure. You can rerun with different settings; each pass is stored on the run.
+Launching a batch does not time the generated code. After runs exist, open **Performance** (sidebar), or the **Performance** tab on a comparison. Pick some batches, runs, or a comparison, set harness parameters, and measure. You can rerun with different settings; each pass is stored on the run.
 
 Then go back to the comparison heatmap and pick a runtime metric (wall time, RSS, p95, …).
 

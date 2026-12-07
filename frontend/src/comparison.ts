@@ -237,16 +237,23 @@ export const PRESETS: Preset[] = [
   { id: "need-runs", label: "Where do we need more benchmark runs?", patch: { compare: "agent_language", controls: ["task_id"], weighting: "equal_task", focusMetric: "success_rate" } }
 ];
 
-export function formatTokenCount(value: number | null | undefined): string {
+export function formatTokenCount(
+  value: number | null | undefined,
+  peers?: Array<number | null | undefined>
+): string {
   if (value == null || Number.isNaN(value)) return "—";
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (abs >= 10_000) return `${Math.round(value / 1000)}k`;
-  if (abs >= 1000) return `${(value / 1000).toFixed(1)}k`;
+  const max = maxAbs(peers, value);
+  if (max >= 1_000_000) return `${trimNumber(value / 1_000_000)}M`;
+  if (max >= 1000) return `${trimNumber(value / 1000)}k`;
   return String(Math.round(value));
 }
 
-export function formatMetric(id: string, value: number | null | undefined, unbounded?: boolean): string {
+export function formatMetric(
+  id: string,
+  value: number | null | undefined,
+  unbounded?: boolean,
+  peers?: Array<number | null | undefined>
+): string {
   if (unbounded) return "unbounded";
   if (value == null || Number.isNaN(value)) return "—";
   if (id === "success_rate" || id === "build.success") return `${(value * 100).toFixed(0)}%`;
@@ -258,14 +265,14 @@ export function formatMetric(id: string, value: number | null | undefined, unbou
   if (id.includes("wall_clock") || id === "time_per_success") {
     return formatDurationMs(value);
   }
-  if (id.includes("tokens")) return `${(value / 1000).toFixed(1)}k`;
+  if (id.includes("tokens")) return formatTokenCount(value, peers);
   if (id === "code.lines_added") return `+${Math.round(value)}`;
   if (id === "code.lines_removed") return `−${Math.round(value)}`;
   if (id.includes("lines")) return `${Math.round(value)}`;
-  if (id.includes("throughput")) return `${Math.round(value)} ops/s`;
+  if (id.includes("throughput")) return formatThroughput(value, maxAbs(peers, value));
   if (id.includes("rss") || id.includes("memory") || id.includes("bytes")) return compact(value) + " B";
-  if (id.includes("runtime") || id.endsWith("_ms")) {
-    return `${Math.round(value)}ms`;
+  if (isFineDuration(id)) {
+    return formatFineDurationMs(value, maxAbs(peers, value));
   }
   if (Math.abs(value) >= 100) return compact(value);
   if (Math.abs(value) >= 10) return value.toFixed(1);
@@ -290,16 +297,16 @@ export function axisName(id: string, fallback?: string): string {
   if (id === "code.lines_added") return "Lines added";
   if (id === "code.lines_removed") return "Lines deleted";
   if (id.includes("lines")) return "Lines changed";
-  if (id.includes("throughput")) return "Worker throughput (ops/s)";
-  if (id.includes("harness_wall")) return "Harness wall (ms)";
+  if (id.includes("throughput")) return "Worker throughput";
+  if (id.includes("harness_wall")) return "Harness wall";
   if (id.includes("harness_peak_rss") || id.includes("peak_rss")) return "Harness peak RSS";
   if (id.includes("peak_memory") || id.includes("memory")) return "Peak RSS";
-  if (id.includes("p50")) return "Worker p50 (ms)";
-  if (id.includes("p99")) return "Worker p99 (ms)";
-  if (id.includes("startup")) return "Startup (ms)";
-  if (id.includes("cold_start")) return "Cold start (ms)";
-  if (id.includes("warm_latency")) return "Warm latency (ms)";
-  if (id.includes("p95") || id.includes("runtime")) return "Worker p95 (ms)";
+  if (id.includes("p50")) return "Worker p50";
+  if (id.includes("p99")) return "Worker p99";
+  if (id.includes("startup")) return "Startup";
+  if (id.includes("cold_start")) return "Cold start";
+  if (id.includes("warm_latency")) return "Warm latency";
+  if (id.includes("p95") || id.includes("runtime")) return "Worker p95";
   return fallback || id;
 }
 
@@ -326,6 +333,52 @@ function compact(value: number): string {
   if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (Math.abs(value) >= 1000) return `${(value / 1000).toFixed(1)}k`;
   return Math.round(value).toString();
+}
+
+function isFineDuration(id: string): boolean {
+  return id.includes("runtime") || (id.endsWith("_ms") && !id.includes("wall_clock"));
+}
+
+function maxAbs(peers: Array<number | null | undefined> | undefined, fallback: number): number {
+  const nums = (peers ?? [])
+    .filter((item): item is number => item != null && Number.isFinite(item))
+    .map((item) => Math.abs(item));
+  if (nums.length === 0) return Math.abs(fallback);
+  return Math.max(...nums, Math.abs(fallback));
+}
+
+function formatFineDurationMs(value: number, rangeMs: number): string {
+  const max = rangeMs > 0 ? rangeMs : Math.abs(value);
+  if (max > 0 && max < 1) {
+    return `${trimNumber(value * 1000)}µs`;
+  }
+  if (max < 10) {
+    return `${trimNumber(value, 1)}ms`;
+  }
+  if (max < 1000) {
+    return `${trimNumber(value, 0)}ms`;
+  }
+  return formatDurationMs(value);
+}
+
+function formatThroughput(value: number, range: number): string {
+  const max = range > 0 ? range : Math.abs(value);
+  if (max >= 1_000_000_000) return `${trimNumber(value / 1_000_000_000)}B ops/s`;
+  if (max >= 1_000_000) return `${trimNumber(value / 1_000_000)}M ops/s`;
+  if (max >= 1000) return `${trimNumber(value / 1000)}k ops/s`;
+  return `${trimNumber(value, 0)} ops/s`;
+}
+
+function trimNumber(value: number, maxDecimals = 1): string {
+  const abs = Math.abs(value);
+  let decimals = maxDecimals;
+  if (abs >= 100) decimals = 0;
+  else if (abs >= 10) decimals = Math.min(maxDecimals, 1);
+  else if (abs >= 1) decimals = maxDecimals;
+  else if (abs > 0) decimals = Math.max(maxDecimals, abs >= 0.1 ? 1 : abs >= 0.01 ? 2 : 3);
+  else decimals = 0;
+  const text = value.toFixed(decimals);
+  return text.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 }
 
 export function queryFromSearch(params: URLSearchParams): Partial<AnalyzeQuery> & { focusMetric?: string; tab?: string } {

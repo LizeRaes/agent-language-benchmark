@@ -20,13 +20,6 @@ export default function SetupPage() {
   const [concurrencyText, setConcurrencyText] = useState("1");
   const [minutesText, setMinutesText] = useState("20");
   const [batchMinutesText, setBatchMinutesText] = useState("");
-  const [measureApp, setMeasureApp] = useState(true);
-  const [perfTracks, setPerfTracks] = useState<string[]>(["out_of_the_box"]);
-  const [warmupText, setWarmupText] = useState("");
-  const [measuredText, setMeasuredText] = useState("");
-  const [forksText, setForksText] = useState("3");
-  const [workloadSize, setWorkloadSize] = useState(1_000_000);
-  const [optimizeBudgetText, setOptimizeBudgetText] = useState("5");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -41,14 +34,7 @@ export default function SetupPage() {
   const concurrency = parseCount(concurrencyText, 1);
   const timeoutMinutes = parseCount(minutesText, 20);
   const batchTimeoutMinutes = parseOptionalCount(batchMinutesText);
-  const warmupIterations = parseOptionalCount(warmupText);
-  const measuredIterations = parseOptionalCount(measuredText);
-  const performanceForks = parseCount(forksText, 3);
-  const optimizeBudgetMinutes = parseCount(optimizeBudgetText, 5);
   const modelList = models.split(",").map((s) => s.trim()).filter(Boolean);
-  const agentPasses = measureApp && perfTracks.includes("agent_optimized")
-    ? (perfTracks.includes("out_of_the_box") || perfTracks.includes("optimized_runtime") ? 2 : 1)
-    : 1;
 
   const planned = useMemo(() => {
     const selectedTasks = tasks.filter((task) => taskIds.includes(task.id));
@@ -56,21 +42,10 @@ export default function SetupPage() {
     let total = 0;
     for (const task of selectedTasks) {
       const langs = languages.filter((language) => task.languages.includes(language));
-      total += langs.length * agentIds.length * modelCount * repetitions * agentPasses;
+      total += langs.length * agentIds.length * modelCount * repetitions;
     }
     return total;
-  }, [tasks, taskIds, languages, agentIds, modelList.length, repetitions, agentPasses]);
-
-  const selectedPerfDefaults = useMemo(() => {
-    const selected = tasks.filter((task) => taskIds.includes(task.id) && task.performance);
-    if (selected.length === 0) {
-      return { warmup: 10, measured: 30 };
-    }
-    return {
-      warmup: selected[0].performance?.warmupIterations ?? 10,
-      measured: selected[0].performance?.measuredIterations ?? 30
-    };
-  }, [tasks, taskIds]);
+  }, [tasks, taskIds, languages, agentIds, modelList.length, repetitions]);
 
   const canLaunch = taskIds.length > 0 && languages.length > 0 && agentIds.length > 0 && planned > 0 && !busy;
 
@@ -86,16 +61,7 @@ export default function SetupPage() {
     batchTimeout: batchTimeoutMinutes ? `PT${batchTimeoutMinutes}M` : undefined,
     runAll: false,
     name: name.trim() || undefined,
-    description: description.trim() || undefined,
-    performance: {
-      enabled: measureApp,
-      tracks: perfTracks,
-      warmupIterations,
-      measuredIterations,
-      forks: performanceForks,
-      workloadSize,
-      optimizeBudgetMinutes
-    }
+    description: description.trim() || undefined
   });
 
   async function launch() {
@@ -252,100 +218,6 @@ export default function SetupPage() {
           </section>
 
           <section className="launch-section">
-            <label className={`choice ${measureApp ? "selected" : ""}`}>
-              <input type="checkbox" checked={measureApp} onChange={(e) => setMeasureApp(e.target.checked)} />
-              <span>
-                <strong>Benchmark generated application</strong>
-              </span>
-            </label>
-            {measureApp ? (
-              <div className="perf-panel">
-                <p className="hint" style={{ margin: 0 }}>
-                  Optional first pass after hidden tests. You can rerun or change settings later on the Performance tab without regenerating code.
-                  Agent optimized is a second generation pass — it cannot be added after the fact. Cross-language scores come from a shared external harness (wall time and peak RSS).
-                </p>
-                <div className="section-head">
-                  <h2>Tracks</h2>
-                </div>
-                <div className="choice-stack tracks">
-                  {TRACKS.map((track) => {
-                    const on = perfTracks.includes(track.id);
-                    return (
-                      <button
-                        type="button"
-                        key={track.id}
-                        className={`choice choice-track ${on ? "selected" : ""}`}
-                        onClick={() => setPerfTracks(toggleTrack(perfTracks, track.id))}
-                      >
-                        <span className="choice-check">{on ? "✓" : ""}</span>
-                        <span>
-                          <strong>{track.label}</strong>
-                          <small>{track.question}</small>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="count-row">
-                  <label className="count-field">
-                    Warmup iterations
-                    <input
-                      className="plain-number"
-                      inputMode="numeric"
-                      value={warmupText}
-                      placeholder={String(selectedPerfDefaults.warmup)}
-                      onChange={(e) => setWarmupText(digits(e.target.value))}
-                    />
-                  </label>
-                  <label className="count-field">
-                    Measured iterations
-                    <input
-                      className="plain-number"
-                      inputMode="numeric"
-                      value={measuredText}
-                      placeholder={String(selectedPerfDefaults.measured)}
-                      onChange={(e) => setMeasuredText(digits(e.target.value))}
-                    />
-                  </label>
-                </div>
-                <div className="count-row">
-                  <label className="count-field">
-                    Independent process forks
-                    <input
-                      className="plain-number"
-                      inputMode="numeric"
-                      value={forksText}
-                      onChange={(e) => setForksText(digits(e.target.value))}
-                      onBlur={() => setForksText(String(performanceForks))}
-                    />
-                  </label>
-                  <label className="count-field">
-                    Workload size (records)
-                    <select value={String(workloadSize)} onChange={(e) => setWorkloadSize(Number(e.target.value))}>
-                      <option value="10000">10 thousand</option>
-                      <option value="100000">100 thousand</option>
-                      <option value="1000000">1 million</option>
-                      <option value="5000000">5 million</option>
-                    </select>
-                  </label>
-                </div>
-                {perfTracks.includes("agent_optimized") ? (
-                  <label className="count-field">
-                    Agent optimize budget (minutes)
-                    <input
-                      className="plain-number"
-                      inputMode="numeric"
-                      value={optimizeBudgetText}
-                      onChange={(e) => setOptimizeBudgetText(digits(e.target.value))}
-                      onBlur={() => setOptimizeBudgetText(String(optimizeBudgetMinutes))}
-                    />
-                  </label>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-
-          <section className="launch-section">
             <div className="section-head">
               <h2>Model snapshot</h2>
             </div>
@@ -365,7 +237,6 @@ export default function SetupPage() {
               {" × "}{qty(agentIds.length, "agent")}
               {" × "}{qty(repetitions, "repeat")}
               {modelList.length > 0 ? ` × ${qty(modelList.length, "model")}` : ""}
-              {agentPasses > 1 ? ` × ${qty(agentPasses, "agent pass")}` : ""}
             </p>
             <label>
               Batch name
@@ -494,17 +365,6 @@ function parseOptionalCount(value: string): number | null {
   }
   const n = parseInt(value, 10);
   return Number.isFinite(n) && n >= 0 ? n : null;
-}
-
-const TRACKS = [
-  { id: "out_of_the_box", label: "Out of the box", question: "Default runtime and ordinary toolchain — what a customer gets today." },
-  { id: "optimized_runtime", label: "Optimized runtime", question: "Documented language-specific optimizations — Leyden/CDS, PyPy, V8 compile cache — on the same program." },
-  { id: "agent_optimized", label: "Agent optimized", question: "A second agent pass with a fixed optimize budget, measured on the default runtime." }
-];
-
-function toggleTrack(list: string[], id: string): string[] {
-  const next = list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
-  return next.length === 0 ? ["out_of_the_box"] : next;
 }
 
 function shortAgent(name: string): string {

@@ -135,7 +135,7 @@ export function OverviewPanel({
                     style={fill ? { background: fill, color: "#0b1410" } : undefined}
                     onClick={() => point && setDrawer({ agent: point.agent, language: point.language })}
                   >
-                    {missing ? "—" : formatMetric(focusMetric, value)}
+                    {missing ? "—" : formatMetric(focusMetric, value, false, heatValues)}
                     <small>{heatCaption(point, focusMetric, matched)}</small>
                     {costHeat && point && !point.missing ? (
                       <span className="heat-tip cost-tip">{costTooltip(point, valueMode)}</span>
@@ -232,7 +232,7 @@ export function OverviewPanel({
                       return (
                         <td key={metric.id} className={`tone-${tone}`}>
                           <div className="cell-val">
-                            {cell(estimate, metric.id, valueMode)}
+                            {cell(estimate, metric.id, valueMode, peers)}
                             {value != null && <i className="mag" style={{ width: `${Math.max(8, mag * 100)}%` }} />}
                           </div>
                           {estimate?.includedAdjusted != null ? <small>n={estimate.includedAdjusted}</small> : null}
@@ -314,8 +314,8 @@ function CellDrawer({
               {Object.keys({ ...point.adjusted, ...point.raw }).map((id) => (
                 <tr key={id}>
                   <td>{axisName(id)}</td>
-                  <td>{formatMetric(id, point.adjusted[id])}</td>
-                  <td>{formatMetric(id, point.raw?.[id])}</td>
+                  <td>{formatMetric(id, point.adjusted[id], false, report.interaction.map((item) => item.adjusted[id]))}</td>
+                  <td>{formatMetric(id, point.raw?.[id], false, report.interaction.map((item) => item.raw?.[id]))}</td>
                 </tr>
               ))}
             </tbody>
@@ -339,12 +339,13 @@ function CellDrawer({
 function StratumDetail({ group, focusMetric }: { group: GroupResult; focusMetric: string }) {
   const estimate = group.metrics[focusMetric];
   if (!estimate) return <p className="caption">No estimate for this metric.</p>;
+  const stratumPeers = (estimate.strata ?? []).map((stratum) => stratum.mean);
   return (
     <div>
       <p className="caption">
         {estimate.note || "Stratum-level means. Weights are identical across groups."}
-        {estimate.adjustedMedian != null ? ` Reweighted empirical median: ${formatMetric(focusMetric, estimate.adjustedMedian)}.` : ""}
-        {estimate.ciLow != null ? ` 95% interval: ${formatMetric(focusMetric, estimate.ciLow)} – ${formatMetric(focusMetric, estimate.ciHigh)}.` : ""}
+        {estimate.adjustedMedian != null ? ` Reweighted empirical median: ${formatMetric(focusMetric, estimate.adjustedMedian, false, stratumPeers)}.` : ""}
+        {estimate.ciLow != null ? ` 95% interval: ${formatMetric(focusMetric, estimate.ciLow, false, stratumPeers)} – ${formatMetric(focusMetric, estimate.ciHigh, false, stratumPeers)}.` : ""}
       </p>
       <table>
         <thead><tr><th>Stratum</th><th>n</th><th>Mean</th><th>Weight</th></tr></thead>
@@ -353,7 +354,7 @@ function StratumDetail({ group, focusMetric }: { group: GroupResult; focusMetric
             <tr key={stratum.key}>
               <td>{stratum.key}</td>
               <td>{stratum.n}</td>
-              <td>{formatMetric(focusMetric, stratum.mean)}</td>
+              <td>{formatMetric(focusMetric, stratum.mean, false, stratumPeers)}</td>
               <td>{stratum.weight == null ? "—" : `${(stratum.weight * 100).toFixed(1)}%`}</td>
             </tr>
           ))}
@@ -418,7 +419,7 @@ function TokenHeatCell({
               style={{ flexGrow: width, flexBasis: 0, background: fill, color: "#0b1410" }}
               title={`${seg.label}: ${value == null ? "not reported" : Math.round(value).toLocaleString()}`}
             >
-              {value != null ? <span className="token-count">{formatTokenCount(value)}</span> : null}
+              {value != null ? <span className="token-count">{formatTokenCount(value, peers)}</span> : null}
             </span>
           );
         })}
@@ -525,9 +526,7 @@ function HeatScale({
   label?: string;
 }) {
   const ticks = heatTickValues(values, higherBetter, metricId);
-  const format = metricId.includes("tokens.viz") || metricId.includes("tokens.total")
-    ? formatTokenCount
-    : (value: number) => formatMetric(metricId, value);
+  const format = (value: number) => formatMetric(metricId, value, false, values);
   if (!ticks) return null;
   if (ticks.length === 1) {
     return (
@@ -561,12 +560,17 @@ function successCell(group: GroupResult, mode: string): string {
   return `${Math.round(rate * 100)}% · ${Math.round(rate * n)}/${n}`;
 }
 
-function cell(estimate: GroupResult["metrics"][string] | undefined, id: string, mode: string): string {
+function cell(
+  estimate: GroupResult["metrics"][string] | undefined,
+  id: string,
+  mode: string,
+  peers?: Array<number | null | undefined>
+): string {
   if (!estimate) return "—";
   if (estimate.unbounded) return "unbounded";
-  if (mode === "raw") return formatMetric(id, estimate.rawMean);
+  if (mode === "raw") return formatMetric(id, estimate.rawMean, false, peers);
   if (!estimate.adjustedAvailable) return "—";
-  return formatMetric(id, estimate.adjustedMean);
+  return formatMetric(id, estimate.adjustedMean, false, peers);
 }
 
 function sortedGroups(groups: GroupResult[], sortKey: string, mode: string, higherBetter: boolean): GroupResult[] {

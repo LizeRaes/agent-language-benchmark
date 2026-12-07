@@ -535,21 +535,21 @@ public class RunOrchestrator {
 
     private PerformanceSettings performanceSettings(String experimentId) {
         if (experimentId == null || experimentId.isBlank()) {
-            return PerformanceSettings.defaults();
+            return PerformanceSettings.disabled();
         }
         return repository.findExperiment(experimentId)
                 .map(row -> {
                     Object json = row.get("request_json");
                     if (json == null) {
-                        return PerformanceSettings.defaults();
+                        return PerformanceSettings.disabled();
                     }
                     try {
                         return PerformanceSettings.fromNode(jsonMapper.readTree(String.valueOf(json)).get("performance"));
                     } catch (Exception e) {
-                        return PerformanceSettings.defaults();
+                        return PerformanceSettings.disabled();
                     }
                 })
-                .orElseGet(PerformanceSettings::defaults);
+                .orElseGet(PerformanceSettings::disabled);
     }
 
     private void attachListPrice(String runId, List<MetricValue> metrics, AgentExecutionResult agentResult) {
