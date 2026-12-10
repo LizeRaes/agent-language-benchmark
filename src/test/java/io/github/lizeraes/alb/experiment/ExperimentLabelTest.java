@@ -32,6 +32,7 @@ class ExperimentLabelTest {
                 false,
                 null,
                 null,
+                null,
                 null
         );
         String summary = ExperimentLabel.summary(request, catalog);
@@ -45,7 +46,7 @@ class ExperimentLabelTest {
                         request.taskIds(), request.languages(), request.agents(), request.models(),
                         request.toolingProfiles(), request.repetitions(), request.concurrency(),
                         request.timeout(), request.costBudgetUsd(), false, "Java vs Python temperature converter",
-                        request.performance(), request.batchTimeout()
+                        request.performance(), request.batchTimeout(), request.languageSkills()
                 ),
                 catalog
         ));

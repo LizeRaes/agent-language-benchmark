@@ -8,6 +8,9 @@ import io.github.lizeraes.alb.agent.AgentSettingsStore;
 import io.github.lizeraes.alb.analysis.CostEstimator;
 import io.github.lizeraes.alb.analysis.ModelPriceBook;
 import io.github.lizeraes.alb.artifact.ArtifactStore;
+import io.github.lizeraes.alb.catalog.LanguageSkill;
+import io.github.lizeraes.alb.catalog.SkillCatalog;
+import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
 import io.github.lizeraes.alb.catalog.TaskDefinition;
 import io.github.lizeraes.alb.config.AlbProperties;
@@ -47,6 +50,7 @@ public class RunOrchestrator {
     private static final Logger log = LoggerFactory.getLogger(RunOrchestrator.class);
 
     private final TaskCatalog catalog;
+    private final SkillCatalog skills;
     private final AgentRegistry agents;
     private final WorkspaceService workspaces;
     private final ArtifactStore artifacts;
@@ -63,6 +67,7 @@ public class RunOrchestrator {
 
     public RunOrchestrator(
             TaskCatalog catalog,
+            SkillCatalog skills,
             AgentRegistry agents,
             WorkspaceService workspaces,
             ArtifactStore artifacts,
@@ -78,6 +83,7 @@ public class RunOrchestrator {
             PerformanceMeasureService performanceMeasure
     ) {
         this.catalog = catalog;
+        this.skills = skills;
         this.agents = agents;
         this.workspaces = workspaces;
         this.artifacts = artifacts;
@@ -103,6 +109,8 @@ public class RunOrchestrator {
         config.put("evaluatorVersion", task.evaluatorVersion());
         config.put("category", task.category().id());
         config.put("language", attempt.language().id());
+        config.put("skillId", attempt.skillId());
+        config.put("skillName", attempt.skillName());
         config.put("agent", attempt.agent().id());
         config.put("model", attempt.model());
         config.put("toolingProfile", attempt.toolingProfile().id());
@@ -121,6 +129,8 @@ public class RunOrchestrator {
         fields.put("task_version", task.version());
         fields.put("category", task.category().id());
         fields.put("language", attempt.language().id());
+        fields.put("skill_id", blankToNull(attempt.skillId()));
+        fields.put("skill_name", blankToNull(attempt.skillName()));
         fields.put("agent", attempt.agent().id());
         fields.put("model", blankToNull(attempt.model()));
         fields.put("tooling_profile", attempt.toolingProfile().id());
@@ -159,7 +169,9 @@ public class RunOrchestrator {
                 run.get("model") == null ? "" : String.valueOf(run.get("model")),
                 io.github.lizeraes.alb.domain.ToolingProfile.fromId(String.valueOf(run.get("tooling_profile"))),
                 ((Number) run.get("attempt_number")).intValue(),
-                agentOptimizedFromConfig(String.valueOf(run.get("config_json")))
+                agentOptimizedFromConfig(String.valueOf(run.get("config_json"))),
+                blankToNull(stringOrNull(run.get("skill_id"))),
+                blankToNull(stringOrNull(run.get("skill_name")))
         );
         TaskDefinition task = catalog.require(attempt.taskId());
         List<MetricValue> metrics = new ArrayList<>();
@@ -176,7 +188,7 @@ public class RunOrchestrator {
             live.start(runId, RunStatus.PREPARING.id());
             live.setStatus(runId, RunStatus.PREPARING.id(), "Setting up a fresh workspace");
             update(runId, Map.of("status", RunStatus.PREPARING.id()));
-            agentWorkspace = workspaces.createAgentWorkspace(runId, task, attempt.language());
+            agentWorkspace = workspaces.createAgentWorkspace(runId, task, attempt.language(), skillFor(attempt));
             if (workspaces.workspaceContainsHiddenTests(agentWorkspace, task, attempt.language())) {
                 throw new IllegalStateException("Hidden tests leaked into the agent workspace");
             }
@@ -495,12 +507,20 @@ public class RunOrchestrator {
                 - When finished, the project must build and the tests must pass.
                 """.formatted(
                 task.title(),
-                attempt.language().displayName(),
+                SkillLabels.display(attempt.language().id(), attempt.skillId(), attempt.skillName()),
                 task.category().displayName(),
                 task.prompt() == null ? "" : task.prompt(),
                 task.specification() == null ? "" : task.specification(),
                 attempt.language().displayName()
         );
+        if (!SkillLabels.isWithout(attempt.skillId())) {
+            base += """
+
+                    Language skill:
+                    - Follow the installed skill "%s" at `.agents/skills/%s/SKILL.md` (also under `.claude/skills/` and `.cursor/skills/`).
+                    - Stay inside the public API and tests of this task; the skill is extra guidance, not a new assignment.
+                    """.formatted(attempt.skillName() == null ? attempt.skillId() : attempt.skillName(), attempt.skillId());
+        }
         if (!attempt.agentOptimized()) {
             return base;
         }
@@ -611,6 +631,17 @@ public class RunOrchestrator {
             }
         }
         return null;
+    }
+
+    private LanguageSkill skillFor(PlannedAttempt attempt) {
+        if (SkillLabels.isWithout(attempt.skillId())) {
+            return null;
+        }
+        return skills.require(attempt.language(), attempt.skillId());
+    }
+
+    private static String stringOrNull(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     private String blankToNull(String value) {

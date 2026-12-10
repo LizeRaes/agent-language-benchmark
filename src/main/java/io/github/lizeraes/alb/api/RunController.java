@@ -2,11 +2,10 @@ package io.github.lizeraes.alb.api;
 
 import io.github.lizeraes.alb.api.dto.RunGroupRequest;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
-import io.github.lizeraes.alb.domain.AgentId;
-import io.github.lizeraes.alb.domain.LanguageId;
 import io.github.lizeraes.alb.experiment.ExperimentLabel;
 import io.github.lizeraes.alb.experiment.ExperimentService;
 import io.github.lizeraes.alb.experiment.LiveProgressService;
+import io.github.lizeraes.alb.experiment.RunViews;
 import io.github.lizeraes.alb.analysis.TokenTelemetryReprocessor;
 import io.github.lizeraes.alb.experiment.RunOrchestrator;
 import io.github.lizeraes.alb.persistence.RunRepository;
@@ -160,8 +159,7 @@ public class RunController {
     private Map<String, Object> decorate(Map<String, Object> run) {
         String taskId = String.valueOf(run.get("task_id"));
         run.put("taskTitle", catalog.find(taskId).map(task -> task.title()).orElse(taskId));
-        run.put("languageLabel", labelLanguage(String.valueOf(run.get("language"))));
-        run.put("agentLabel", labelAgent(String.valueOf(run.get("agent"))));
+        RunViews.decorate(run);
         run.put("runNumber", run.get("run_number"));
         run.put("batchNumber", run.get("batch_number"));
         run.put("batchRunNumber", run.get("batch_run_number"));
@@ -179,21 +177,5 @@ public class RunController {
             run.put("archived", number.intValue() != 0);
         }
         return run;
-    }
-
-    private String labelLanguage(String id) {
-        try {
-            return LanguageId.fromId(id).displayName();
-        } catch (Exception e) {
-            return id;
-        }
-    }
-
-    private String labelAgent(String id) {
-        try {
-            return AgentId.fromId(id).displayName();
-        } catch (Exception e) {
-            return id;
-        }
     }
 }

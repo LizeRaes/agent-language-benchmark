@@ -178,7 +178,7 @@ function LiveCard({
           </div>
         </div>
         <p className="live-meta">
-          {runLabel(run)} · attempt {run.attempt} · {run.language} · {shortAgent(run.agent)} ·{" "}
+          {runLabel(run)} · attempt {run.attempt} · {run.languageLabel || run.language} · {shortAgent(run.agent)} ·{" "}
           <Link to={`/runs/${run.id}`}>open</Link>
         </p>
       </div>

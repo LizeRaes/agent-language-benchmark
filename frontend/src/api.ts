@@ -178,6 +178,7 @@ export type ExperimentMatrix = {
   taskTitles: string[];
   languages: string[];
   languageLabels: string[];
+  languageSkills?: Record<string, string[]>;
   agents: string[];
   agentLabels: string[];
   models: string[];
@@ -236,6 +237,9 @@ export type RunRow = {
   task_id: string;
   taskTitle?: string;
   languageLabel?: string;
+  languageKey?: string;
+  skillId?: string | null;
+  skillName?: string | null;
   agentLabel?: string;
   category: string;
   language: string;
@@ -357,6 +361,9 @@ export type LiveRun = {
   taskId: string;
   taskTitle: string;
   language: string;
+  languageLabel?: string;
+  skillId?: string | null;
+  skillName?: string | null;
   agent: string;
   attempt: number;
   status: string;

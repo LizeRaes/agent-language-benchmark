@@ -25,9 +25,9 @@ export function RunsPanel({
   const rows = useMemo(() => {
     return runs.filter((run) => {
       if (agentFilter.length && !agentFilter.includes(run.agent)) return false;
-      if (languageFilter.length && !languageFilter.includes(run.language)) return false;
+      if (languageFilter.length && !languageFilter.includes(run.languageKey || run.language)) return false;
       if (!q) return true;
-      const hay = `${runLabel(run)} ${run.agent} ${run.language} ${run.task_id} ${run.status} ${run.modelSnapshot || run.model || ""}`.toLowerCase();
+      const hay = `${runLabel(run)} ${run.agent} ${run.languageLabel || run.language} ${run.task_id} ${run.status} ${run.modelSnapshot || run.model || ""}`.toLowerCase();
       return hay.includes(q.toLowerCase());
     });
   }, [runs, q, agentFilter, languageFilter]);
@@ -59,7 +59,7 @@ export function RunsPanel({
               const lines = Number(run.live_lines_added ?? 0);
               const removed = Number(run.live_lines_removed ?? 0);
               const reason = excluded.get(run.id);
-              const comboKey = `${run.agent}|${run.language}`;
+              const comboKey = `${run.agent}|${run.languageKey || run.language}`;
               const inclusion = reason
                 ? reason.replaceAll("_", " ")
                 : matchedCombos.has(comboKey)
@@ -70,7 +70,7 @@ export function RunsPanel({
                   <td><Link to={`/runs/${run.id}`}>{runLabel(run)}</Link></td>
                   <td><AgentChip id={run.agent} label={run.agentLabel} /></td>
                   <td><ModelChip model={run.modelSnapshot || run.model_snapshot || run.model} /></td>
-                  <td><LanguageChip id={run.language} label={run.languageLabel} /></td>
+                  <td><LanguageChip id={run.languageKey || run.language} label={run.languageLabel} /></td>
                   <td><TaskChip id={run.task_id} title={run.taskTitle} /> {categoryLabel(run.category)}</td>
                   <td>{statusLabel(run.status)}</td>
                   <td>{tokens ? formatMetric("tokens.total", tokens) : "—"}</td>

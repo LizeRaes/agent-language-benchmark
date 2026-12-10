@@ -4,6 +4,7 @@ import io.github.lizeraes.alb.analysis.SpendEstimator;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
 import io.github.lizeraes.alb.experiment.ExperimentLabel;
 import io.github.lizeraes.alb.experiment.LiveProgressService;
+import io.github.lizeraes.alb.experiment.RunViews;
 import io.github.lizeraes.alb.persistence.RunRepository;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -80,6 +81,9 @@ public class LiveController {
             card.put("taskId", taskId);
             card.put("taskTitle", catalog.find(taskId).map(task -> task.title()).orElse(taskId));
             card.put("language", run.get("language"));
+            card.put("skillId", run.get("skill_id"));
+            card.put("skillName", run.get("skill_name"));
+            card.put("languageLabel", RunViews.languageLabel(run));
             card.put("createdAt", run.get("created_at"));
             card.put("finishedAt", run.get("finished_at"));
             card.put("active", isActive);

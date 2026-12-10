@@ -1,5 +1,8 @@
 package io.github.lizeraes.alb.experiment;
 
+import io.github.lizeraes.alb.catalog.LanguageSkill;
+import io.github.lizeraes.alb.catalog.SkillCatalog;
+import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
 import io.github.lizeraes.alb.catalog.TaskDefinition;
 import io.github.lizeraes.alb.domain.AgentId;
@@ -73,6 +76,10 @@ public final class ExperimentLabel {
     }
 
     public static Map<String, Object> matrix(ExperimentRequest request, TaskCatalog catalog) {
+        return matrix(request, catalog, null);
+    }
+
+    public static Map<String, Object> matrix(ExperimentRequest request, TaskCatalog catalog, SkillCatalog skills) {
         Map<String, Object> body = new LinkedHashMap<>();
         if (request == null) {
             body.put("taskIds", List.of());
@@ -103,11 +110,23 @@ public final class ExperimentLabel {
         List<String> taskTitles = taskIds.stream()
                 .map(id -> catalog.find(id).map(TaskDefinition::title).orElse(id))
                 .toList();
-        List<String> languageLabels = languages.stream().map(ExperimentLabel::languageLabel).toList();
+        List<String> languageKeys = new ArrayList<>();
+        List<String> languageLabels = new ArrayList<>();
+        for (String language : languages) {
+            List<String> skillIds = request.languageSkills() == null ? List.of() : request.languageSkills().getOrDefault(language, List.of());
+            if (skillIds.isEmpty()) {
+                skillIds = List.of("");
+            }
+            for (String skillId : skillIds) {
+                String name = skillName(skills, language, skillId);
+                languageKeys.add(SkillLabels.variantId(language, skillId));
+                languageLabels.add(SkillLabels.display(language, skillId, name));
+            }
+        }
         List<String> agentLabels = agents.stream().map(ExperimentLabel::agentLabel).toList();
         body.put("taskIds", taskIds);
         body.put("taskTitles", taskTitles);
-        body.put("languages", languages);
+        body.put("languages", languageKeys);
         body.put("languageLabels", languageLabels);
         body.put("agents", agents);
         body.put("agentLabels", agentLabels);
@@ -125,11 +144,14 @@ public final class ExperimentLabel {
         return values.stream().map(String::valueOf).collect(Collectors.joining(", "));
     }
 
-    private static String languageLabel(String id) {
+    private static String skillName(SkillCatalog skills, String language, String skillId) {
+        if (skills == null || SkillLabels.isWithout(skillId)) {
+            return null;
+        }
         try {
-            return LanguageId.fromId(id).displayName();
+            return skills.find(LanguageId.fromId(language), skillId).map(LanguageSkill::name).orElse(skillId);
         } catch (Exception e) {
-            return id;
+            return skillId;
         }
     }
 

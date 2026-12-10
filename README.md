@@ -92,6 +92,8 @@ Unavailable metrics are stored as `null` with an explanation. Provider-reported,
 | Python | Implemented | `python3 -m unittest` |
 | TypeScript | Implemented | Node.js test runner with type stripping |
 
+Optional **language skills** live in `skills/<language>/<skill-id>.md` (see `skills/README.md`). Launch batch can select **Without a skill** plus any dropped files. That expands the matrix to task × agent × language × skill, and the extra variants show up as language columns such as **Java + virtual threads**.
+
 Integrations are **implemented** at the adapter and task-runner level. A given machine still needs the CLI installed and authenticated before that agent can produce a real attempt. Enhanced agent tooling options are **planned**.
 
 ## Prerequisites

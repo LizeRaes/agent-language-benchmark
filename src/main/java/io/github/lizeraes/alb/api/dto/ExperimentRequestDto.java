@@ -3,6 +3,7 @@ package io.github.lizeraes.alb.api.dto;
 import io.github.lizeraes.alb.experiment.PerformanceSettings;
 
 import java.util.List;
+import java.util.Map;
 
 public record ExperimentRequestDto(
         List<String> taskIds,
@@ -18,6 +19,7 @@ public record ExperimentRequestDto(
         Boolean runAll,
         String name,
         String description,
-        PerformanceSettings performance
+        PerformanceSettings performance,
+        Map<String, List<String>> languageSkills
 ) {
 }

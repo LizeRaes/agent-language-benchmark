@@ -1,5 +1,6 @@
 package io.github.lizeraes.alb.execution;
 
+import io.github.lizeraes.alb.catalog.LanguageSkill;
 import io.github.lizeraes.alb.catalog.LanguageTaskSpec;
 import io.github.lizeraes.alb.catalog.TaskDefinition;
 import io.github.lizeraes.alb.config.AlbProperties;
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
+import java.util.List;
 import java.util.stream.Stream;
 
 @Component
@@ -23,10 +25,17 @@ public class WorkspaceService {
     }
 
     public Path createAgentWorkspace(String runId, TaskDefinition task, LanguageId language) throws IOException {
+        return createAgentWorkspace(runId, task, language, null);
+    }
+
+    public Path createAgentWorkspace(String runId, TaskDefinition task, LanguageId language, LanguageSkill skill) throws IOException {
         Path workspace = properties.workspacesDir().resolve(runId).resolve("agent");
         Files.createDirectories(workspace);
         Path source = task.languageDir(language);
         copyTree(source, workspace, path -> !isHiddenPath(source.relativize(path)));
+        if (skill != null) {
+            installSkill(workspace, skill);
+        }
         gitInit(workspace);
         return workspace;
     }
@@ -82,6 +91,22 @@ public class WorkspaceService {
                     Files.createDirectories(target.getParent());
                     Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING);
                 }
+            }
+        }
+    }
+
+    private void installSkill(Path workspace, LanguageSkill skill) throws IOException {
+        List<Path> destinations = List.of(
+                workspace.resolve(".agents").resolve("skills").resolve(skill.id()),
+                workspace.resolve(".claude").resolve("skills").resolve(skill.id()),
+                workspace.resolve(".cursor").resolve("skills").resolve(skill.id())
+        );
+        for (Path destination : destinations) {
+            Files.createDirectories(destination);
+            if (skill.directory()) {
+                copyTree(skill.source(), destination, path -> true);
+            } else {
+                Files.copy(skill.source(), destination.resolve("SKILL.md"), StandardCopyOption.REPLACE_EXISTING);
             }
         }
     }

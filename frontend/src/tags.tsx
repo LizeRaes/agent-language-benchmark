@@ -14,18 +14,33 @@ export function TaskChip({ id, title }: { id: string; title?: string }) {
 }
 
 export function LanguageChip({ id, label }: { id: string; label?: string }) {
-  return <span className={`chip lang lang-${safe(id)}`}>{label || shortLanguage(id)}</span>;
+  return <span className={`chip lang lang-${safe(languageBase(id))}`}>{label || shortLanguage(id)}</span>;
 }
 
 export function AgentChip({ id, label }: { id: string; label?: string }) {
   return <span className={`chip agent agent-${safe(id)}`}>{label || shortAgent(id)}</span>;
 }
 
+export function languageBase(id: string): string {
+  if (!id) return "";
+  const plus = id.indexOf("+");
+  return plus < 0 ? id : id.slice(0, plus);
+}
+
 export function languageName(id: string): string {
+  if (!id) return "";
+  const plus = id.indexOf("+");
+  if (plus >= 0) {
+    return `${languageName(id.slice(0, plus))} + ${prettySkill(id.slice(plus + 1))}`;
+  }
   if (id === "java") return "Java";
   if (id === "python") return "Python";
   if (id === "typescript") return "TypeScript";
   return id;
+}
+
+function prettySkill(id: string): string {
+  return id.replace(/-/g, " ");
 }
 
 export function shortLanguage(id: string): string {

@@ -122,7 +122,8 @@ public class ExperimentController {
                 Boolean.TRUE.equals(dto.runAll()),
                 dto.name(),
                 dto.performance(),
-                batchTimeout
+                batchTimeout,
+                dto.languageSkills()
         );
     }
 }

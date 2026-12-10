@@ -1,7 +1,9 @@
 package io.github.lizeraes.alb.eval.perf;
 
 import io.github.lizeraes.alb.artifact.ArtifactStore;
+import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
+import io.github.lizeraes.alb.experiment.RunViews;
 import io.github.lizeraes.alb.catalog.TaskDefinition;
 import io.github.lizeraes.alb.catalog.TaskPerformanceSpec;
 import io.github.lizeraes.alb.config.AlbProperties;
@@ -139,6 +141,12 @@ public class PerformanceMeasureService {
             item.put("id", runId);
             item.put("taskId", row.get("task_id"));
             item.put("language", row.get("language"));
+            item.put("skillId", row.get("skill_id"));
+            item.put("languageKey", SkillLabels.variantId(
+                    String.valueOf(row.getOrDefault("language", "")),
+                    row.get("skill_id") == null ? null : String.valueOf(row.get("skill_id"))
+            ));
+            item.put("languageLabel", RunViews.languageLabel(row));
             item.put("agent", row.get("agent"));
             item.put("status", row.get("status"));
             item.put("success", row.get("success"));

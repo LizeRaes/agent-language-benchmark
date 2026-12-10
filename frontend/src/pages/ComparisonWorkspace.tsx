@@ -111,7 +111,7 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
 
   const detail = experiment;
   const agents = unique(allRuns.map((run) => run.agent));
-  const languages = unique(allRuns.map((run) => run.language));
+  const languages = unique(allRuns.map((run) => run.languageKey || run.language));
   const categories = unique(allRuns.map((run) => run.category));
   const tasks = unique(allRuns.map((run) => run.task_id));
 
@@ -156,7 +156,7 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
 
   async function subcompare(agent: string, language: string) {
     const runIds = allRuns
-      .filter((run) => run.agent === agent && run.language === language)
+      .filter((run) => run.agent === agent && (run.languageKey || run.language) === language)
       .map((run) => run.id);
     if (runIds.length === 0) return;
     const created = await postJson<ExperimentRow>("/api/comparisons", {

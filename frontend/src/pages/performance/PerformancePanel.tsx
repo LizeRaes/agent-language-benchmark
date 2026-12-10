@@ -37,6 +37,8 @@ type PerfRun = {
   id: string;
   taskId?: string;
   language?: string;
+  languageKey?: string;
+  languageLabel?: string;
   agent?: string;
   status?: string;
   success?: number | boolean;
@@ -258,7 +260,7 @@ export function PerformancePanel({
           </div>
           <div className="row" style={{ gap: 8, marginBottom: 10 }}>
             <TaskChip id={String(run.taskId || "")} />
-            <LanguageChip id={String(run.language || "")} />
+            <LanguageChip id={String(run.languageKey || run.language || "")} label={run.languageLabel} />
             <AgentChip id={String(run.agent || "")} />
             {!run.eligible ? <span className="badge warn">{run.skipReason}</span> : null}
           </div>

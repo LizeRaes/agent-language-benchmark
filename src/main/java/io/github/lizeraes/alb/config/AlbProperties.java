@@ -11,6 +11,7 @@ public class AlbProperties {
     private String version = "0.1.0";
     private Path dataDir = Path.of("data");
     private Path tasksDir = Path.of("tasks");
+    private Path skillsDir = Path.of("skills");
     private Path frontendDir = Path.of("frontend/dist");
     private Duration defaultTimeout = Duration.ofMinutes(20);
     private int defaultConcurrency = 1;
@@ -39,6 +40,14 @@ public class AlbProperties {
 
     public void setTasksDir(Path tasksDir) {
         this.tasksDir = tasksDir;
+    }
+
+    public Path getSkillsDir() {
+        return skillsDir;
+    }
+
+    public void setSkillsDir(Path skillsDir) {
+        this.skillsDir = skillsDir;
     }
 
     public Path getFrontendDir() {

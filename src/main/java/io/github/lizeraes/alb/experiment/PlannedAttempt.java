@@ -11,6 +11,19 @@ public record PlannedAttempt(
         String model,
         ToolingProfile toolingProfile,
         int attemptNumber,
-        boolean agentOptimized
+        boolean agentOptimized,
+        String skillId,
+        String skillName
 ) {
+    public PlannedAttempt(
+            String taskId,
+            LanguageId language,
+            AgentId agent,
+            String model,
+            ToolingProfile toolingProfile,
+            int attemptNumber,
+            boolean agentOptimized
+    ) {
+        this(taskId, language, agent, model, toolingProfile, attemptNumber, agentOptimized, null, null);
+    }
 }

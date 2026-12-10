@@ -49,7 +49,7 @@ export default function RunsPage() {
     if (noneSelected) setPanel(null);
   }, [noneSelected]);
   const tasks = unique(runs.map((run) => ({ id: run.task_id, title: run.taskTitle || run.task_id })));
-  const languages = unique(runs.map((run) => ({ id: run.language, title: run.languageLabel || run.language })));
+  const languages = unique(runs.map((run) => ({ id: run.languageKey || run.language, title: run.languageLabel || run.language })));
   const agents = unique(runs.map((run) => ({ id: run.agent, title: run.agentLabel || run.agent })));
 
   function toggle(id: string) {
@@ -252,7 +252,7 @@ export default function RunsPage() {
                   <div className="split">{formatDate(run.created_at)}</div>
                 </td>
                 <td><TaskChip id={run.task_id} title={run.taskTitle} /></td>
-                <td><LanguageChip id={run.language} label={run.languageLabel} /></td>
+                <td><LanguageChip id={run.languageKey || run.language} label={run.languageLabel} /></td>
                 <td>
                   <AgentChip id={run.agent} label={run.agentLabel} />
                   {" "}

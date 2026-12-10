@@ -654,6 +654,10 @@ button.preset:hover { border-color: var(--accent); }
 .choice-lang.lang-python.selected { background: rgba(61, 190, 140, 0.18); border-color: #7ed9b3; }
 .choice-lang.lang-typescript { color: #d2c0ff; }
 .choice-lang.lang-typescript.selected { background: rgba(167, 139, 250, 0.2); border-color: #d2c0ff; }
+.skill-lang { margin-top: 14px; }
+.skill-lang h3 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+.choice-skill { align-items: center; }
+.choice-skill.selected { background: rgba(255, 255, 255, 0.06); border-color: #93a4b5; }
 .choice-agent.agent-claude-code { color: #f3b27a; }
 .choice-agent.agent-claude-code.selected { background: rgba(232, 140, 80, 0.16); border-color: #f3b27a; }
 .choice-agent.agent-codex { color: #7ee7d6; }

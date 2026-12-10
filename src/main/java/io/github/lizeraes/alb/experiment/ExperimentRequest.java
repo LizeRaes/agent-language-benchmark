@@ -1,7 +1,9 @@
 package io.github.lizeraes.alb.experiment;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public record ExperimentRequest(
         List<String> taskIds,
@@ -16,7 +18,8 @@ public record ExperimentRequest(
         boolean runAll,
         String name,
         PerformanceSettings performance,
-        Duration batchTimeout
+        Duration batchTimeout,
+        Map<String, List<String>> languageSkills
 ) {
     public ExperimentRequest {
         if (repetitions < 1) {
@@ -39,6 +42,13 @@ public record ExperimentRequest(
         }
         if (performance == null) {
             performance = PerformanceSettings.disabled();
+        }
+        if (languageSkills == null) {
+            languageSkills = Map.of();
+        } else {
+            Map<String, List<String>> copy = new LinkedHashMap<>();
+            languageSkills.forEach((language, skills) -> copy.put(language, skills == null ? List.of() : List.copyOf(skills)));
+            languageSkills = Map.copyOf(copy);
         }
     }
 }

@@ -1,0 +1,2 @@
+ALTER TABLE runs ADD COLUMN skill_id TEXT;
+ALTER TABLE runs ADD COLUMN skill_name TEXT;

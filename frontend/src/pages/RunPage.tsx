@@ -112,7 +112,7 @@ export default function RunPage() {
       <p className="live-meta">{formatDate(run.created_at)}</p>
       <div className="row" style={{ gap: 8, marginBottom: 16 }}>
         <TaskChip id={run.task_id} title={run.taskTitle} />
-        <LanguageChip id={run.language} label={run.languageLabel} />
+        <LanguageChip id={run.languageKey || run.language} label={run.languageLabel} />
         <AgentChip id={run.agent} label={run.agentLabel} />
         <ModelChip model={run.modelSnapshot || run.model_snapshot || run.model} />
         <span className={`badge ${badge(run.status)}`}>

@@ -56,10 +56,10 @@ public class RunRepository {
 
     public void insertRun(Map<String, Object> fields) {
         jdbc.sql("""
-                        INSERT INTO runs(id, experiment_id, task_id, task_family, task_version, category, language, agent, model,
+                        INSERT INTO runs(id, experiment_id, task_id, task_family, task_version, category, language, skill_id, skill_name, agent, model,
                                          tooling_profile, attempt_number, run_number, batch_run_number, status, created_at, config_json, environment_json,
                                          prompt_text, workspace_path)
-                        VALUES (:id, :experiment_id, :task_id, :task_family, :task_version, :category, :language, :agent, :model,
+                        VALUES (:id, :experiment_id, :task_id, :task_family, :task_version, :category, :language, :skill_id, :skill_name, :agent, :model,
                                 :tooling_profile, :attempt_number, :run_number, :batch_run_number, :status, :created_at, :config_json, :environment_json,
                                 :prompt_text, :workspace_path)
                         """)
@@ -323,8 +323,16 @@ public class RunRepository {
             params.put("task_id", taskId);
         }
         if (notBlank(language)) {
+            String skill = language.contains("+") ? language.substring(language.indexOf('+') + 1) : "";
+            String base = language.contains("+") ? language.substring(0, language.indexOf('+')) : language;
             sql.append(" AND r.language = :language");
-            params.put("language", language);
+            params.put("language", base);
+            if (skill.isBlank()) {
+                sql.append(" AND COALESCE(r.skill_id, '') = ''");
+            } else {
+                sql.append(" AND r.skill_id = :skill_id");
+                params.put("skill_id", skill);
+            }
         }
         if (notBlank(agent)) {
             sql.append(" AND r.agent = :agent");

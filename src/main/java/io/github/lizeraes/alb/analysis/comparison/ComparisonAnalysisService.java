@@ -2,6 +2,7 @@ package io.github.lizeraes.alb.analysis.comparison;
 
 import io.github.lizeraes.alb.agent.ModelSnapshot;
 import io.github.lizeraes.alb.analysis.ModelPriceBook;
+import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.persistence.RunRepository;
 import org.springframework.stereotype.Service;
 
@@ -126,7 +127,10 @@ public class ComparisonAnalysisService {
                 .id(id)
                 .taskId(String.valueOf(row.getOrDefault("task_id", "")))
                 .category(String.valueOf(row.getOrDefault("category", "")))
-                .language(String.valueOf(row.getOrDefault("language", "")))
+                .language(SkillLabels.variantId(
+                        String.valueOf(row.getOrDefault("language", "")),
+                        row.get("skill_id") == null ? null : String.valueOf(row.get("skill_id"))
+                ))
                 .agent(String.valueOf(row.getOrDefault("agent", "")))
                 .model(firstModel(row))
                 .performanceTrack(track)

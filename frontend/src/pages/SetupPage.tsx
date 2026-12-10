@@ -8,12 +8,30 @@ const LANGUAGES = [
   { id: "typescript", label: "TypeScript" }
 ];
 
+const WITHOUT = "without";
+
+type CatalogSkill = {
+  id: string;
+  name: string;
+  description?: string;
+  filename: string;
+};
+
+type SkillLanguage = {
+  id: string;
+  label: string;
+  folder: string;
+  skills: CatalogSkill[];
+};
+
 export default function SetupPage() {
   const navigate = useNavigate();
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
   const [agents, setAgents] = useState<AgentStatus[]>([]);
   const [taskIds, setTaskIds] = useState<string[]>([]);
   const [languages, setLanguages] = useState<string[]>(["java"]);
+  const [languageSkills, setLanguageSkills] = useState<Record<string, string[]>>({ java: [WITHOUT] });
+  const [skillCatalog, setSkillCatalog] = useState<SkillLanguage[]>([]);
   const [agentIds, setAgentIds] = useState<string[]>([]);
   const [models, setModels] = useState("");
   const [repeatsText, setRepeatsText] = useState("1");
@@ -28,6 +46,9 @@ export default function SetupPage() {
   useEffect(() => {
     getJson<TaskSummary[]>("/api/tasks").then(setTasks).catch((e) => setError(e instanceof Error ? e.message : String(e)));
     getJson<AgentStatus[]>("/api/agents/status").then(setAgents).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    getJson<{ languages: SkillLanguage[] }>("/api/skills")
+      .then((body) => setSkillCatalog(body.languages || []))
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
   const repetitions = parseCount(repeatsText, 1);
@@ -42,10 +63,13 @@ export default function SetupPage() {
     let total = 0;
     for (const task of selectedTasks) {
       const langs = languages.filter((language) => task.languages.includes(language));
-      total += langs.length * agentIds.length * modelCount * repetitions;
+      for (const language of langs) {
+        const skillCount = Math.max(0, (languageSkills[language] || []).length);
+        total += skillCount * agentIds.length * modelCount * repetitions;
+      }
     }
     return total;
-  }, [tasks, taskIds, languages, agentIds, modelList.length, repetitions]);
+  }, [tasks, taskIds, languages, languageSkills, agentIds, modelList.length, repetitions]);
 
   const canLaunch = taskIds.length > 0 && languages.length > 0 && agentIds.length > 0 && planned > 0 && !busy;
 
@@ -61,7 +85,8 @@ export default function SetupPage() {
     batchTimeout: batchTimeoutMinutes ? `PT${batchTimeoutMinutes}M` : undefined,
     runAll: false,
     name: name.trim() || undefined,
-    description: description.trim() || undefined
+    description: description.trim() || undefined,
+    languageSkills: Object.fromEntries(languages.map((language) => [language, languageSkills[language] || [WITHOUT]]))
   });
 
   async function launch() {
@@ -80,6 +105,40 @@ export default function SetupPage() {
 
   function selectReadyAgents() {
     setAgentIds(agents.filter((agent) => agent.readiness === "installed_authenticated").map((agent) => agent.agent));
+  }
+
+  function selectAllLanguages() {
+    const ids = LANGUAGES.map((language) => language.id);
+    setLanguages(ids);
+    setLanguageSkills((current) => {
+      const next = { ...current };
+      for (const id of ids) {
+        if (!next[id] || next[id].length === 0) next[id] = [WITHOUT];
+      }
+      return next;
+    });
+  }
+
+  function toggleLanguage(id: string) {
+    setLanguages((current) => {
+      const next = toggle(current, id);
+      setLanguageSkills((skills) => {
+        if (next.includes(id)) {
+          return { ...skills, [id]: skills[id]?.length ? skills[id] : [WITHOUT] };
+        }
+        const copy = { ...skills };
+        delete copy[id];
+        return copy;
+      });
+      return next;
+    });
+  }
+
+  function toggleSkill(language: string, skillId: string) {
+    setLanguageSkills((current) => {
+      const selected = current[language] || [WITHOUT];
+      return { ...current, [language]: toggle(selected, skillId) };
+    });
   }
 
   return (
@@ -105,7 +164,7 @@ export default function SetupPage() {
           <section className="launch-section">
             <div className="section-head">
               <h2>Languages</h2>
-              <button type="button" className="text-btn" onClick={() => setLanguages(LANGUAGES.map((language) => language.id))}>Select all</button>
+              <button type="button" className="text-btn" onClick={selectAllLanguages}>Select all</button>
             </div>
             <div className="choice-row">
               {LANGUAGES.map((language) => {
@@ -115,7 +174,7 @@ export default function SetupPage() {
                     type="button"
                     key={language.id}
                     className={`choice choice-lang lang-${language.id} ${selected ? "selected" : ""}`}
-                    onClick={() => setLanguages(toggle(languages, language.id))}
+                    onClick={() => toggleLanguage(language.id)}
                   >
                     <span className="choice-check">{selected ? "✓" : ""}</span>
                     {language.label}
@@ -123,6 +182,60 @@ export default function SetupPage() {
                 );
               })}
             </div>
+          </section>
+
+          <section className="launch-section">
+            <div className="section-head">
+              <h2>Skills</h2>
+            </div>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Each selected skill is a separate run for that language, including <strong>Without a skill</strong>.
+              Drop files in <code>skills/java/&lt;skill-id&gt;.md</code> (same for python and typescript).
+            </p>
+            {languages.length === 0 ? (
+              <p className="lede" style={{ margin: 0 }}>Select a language first.</p>
+            ) : languages.map((languageId) => {
+              const meta = skillCatalog.find((item) => item.id === languageId) || LANGUAGES.find((item) => item.id === languageId);
+              const label = meta && "label" in meta ? meta.label : languageId;
+              const available = skillCatalog.find((item) => item.id === languageId)?.skills ?? [];
+              const selected = languageSkills[languageId] || [WITHOUT];
+              return (
+                <div key={languageId} className={`skill-lang lang-${languageId}`}>
+                  <h3>{label}</h3>
+                  <div className="choice-row">
+                    <button
+                      type="button"
+                      className={`choice choice-skill ${selected.includes(WITHOUT) ? "selected" : ""}`}
+                      onClick={() => toggleSkill(languageId, WITHOUT)}
+                    >
+                      <span className="choice-check">{selected.includes(WITHOUT) ? "✓" : ""}</span>
+                      Without a skill
+                    </button>
+                    {available.map((skill) => {
+                      const on = selected.includes(skill.id);
+                      return (
+                        <button
+                          type="button"
+                          key={skill.id}
+                          className={`choice choice-skill ${on ? "selected" : ""}`}
+                          onClick={() => toggleSkill(languageId, skill.id)}
+                          title={skill.description || skill.filename}
+                        >
+                          <span className="choice-check">{on ? "✓" : ""}</span>
+                          <span>
+                            <strong>{skill.name}</strong>
+                            <small>{skill.filename}</small>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {available.length === 0 ? (
+                    <p className="hint">No skill files yet. Add <code>skills/{languageId}/your-skill.md</code>.</p>
+                  ) : null}
+                </div>
+              );
+            })}
           </section>
 
           <section className="launch-section">
@@ -233,8 +346,8 @@ export default function SetupPage() {
             <div className="metric">{planned}<small>runs in this batch</small></div>
             <p className="formula">
               {qty(taskIds.length, "task")}
-              {" × "}{qty(languages.length, "language")}
               {" × "}{qty(agentIds.length, "agent")}
+              {" × "}{qty(variantCount(languages, languageSkills), "language variant")}
               {" × "}{qty(repetitions, "repeat")}
               {modelList.length > 0 ? ` × ${qty(modelList.length, "model")}` : ""}
             </p>
@@ -344,6 +457,10 @@ function TaskDropdown({
 
 function toggle(list: string[], id: string): string[] {
   return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
+}
+
+function variantCount(languages: string[], languageSkills: Record<string, string[]>): number {
+  return languages.reduce((sum, language) => sum + Math.max(0, (languageSkills[language] || []).length), 0);
 }
 
 function digits(value: string): string {

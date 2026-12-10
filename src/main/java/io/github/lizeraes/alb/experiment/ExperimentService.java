@@ -1,6 +1,7 @@
 package io.github.lizeraes.alb.experiment;
 
 import io.github.lizeraes.alb.analysis.SpendEstimator;
+import io.github.lizeraes.alb.catalog.SkillCatalog;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
 import io.github.lizeraes.alb.config.AlbProperties;
 import io.github.lizeraes.alb.execution.CancellationToken;
@@ -36,6 +37,7 @@ public class ExperimentService {
     private final JsonMapper jsonMapper;
     private final AlbProperties properties;
     private final TaskCatalog catalog;
+    private final SkillCatalog skills;
     private final LiveProgressService live;
     private final SpendEstimator spend;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -51,6 +53,7 @@ public class ExperimentService {
             JsonMapper jsonMapper,
             AlbProperties properties,
             TaskCatalog catalog,
+            SkillCatalog skills,
             LiveProgressService live,
             SpendEstimator spend
     ) {
@@ -60,6 +63,7 @@ public class ExperimentService {
         this.jsonMapper = jsonMapper;
         this.properties = properties;
         this.catalog = catalog;
+        this.skills = skills;
         this.live = live;
         this.spend = spend;
     }
@@ -519,7 +523,7 @@ public class ExperimentService {
                 .orElseThrow(() -> new IllegalArgumentException("Unknown batch"));
         Map<String, Object> body = describe(row);
         SpendEstimator.attach(body, spend.forExperiment(id));
-        body.put("runs", repository.listRuns(id, null, null, null, null, null));
+        body.put("runs", decorateRuns(repository.listRuns(id, null, null, null, null, null)));
         return body;
     }
 
@@ -527,14 +531,14 @@ public class ExperimentService {
         Map<String, Object> row = repository.findComparison(id)
                 .orElseThrow(() -> new IllegalArgumentException("Unknown comparison"));
         Map<String, Object> body = describe(row);
-        body.put("runs", repository.listRuns(null, null, null, null, null, null, false, id));
+        body.put("runs", decorateRuns(repository.listRuns(null, null, null, null, null, null, false, id)));
         return body;
     }
 
     public Map<String, Object> describe(Map<String, Object> row) {
         Map<String, Object> body = new LinkedHashMap<>(row);
         ExperimentRequest request = parseRequest(row.get("request_json"));
-        Map<String, Object> matrix = ExperimentLabel.matrix(request, catalog);
+        Map<String, Object> matrix = ExperimentLabel.matrix(request, catalog, skills);
         int batchNumber = ExperimentLabel.intValue(row.get("batch_number"));
         String batchLabel = ExperimentLabel.batchName(batchNumber);
         String summary = blank(row.get("summary")) ? ExperimentLabel.summary(request, catalog) : String.valueOf(row.get("summary"));
@@ -573,11 +577,29 @@ public class ExperimentService {
                     node.path("runAll").asBoolean(false),
                     node.path("name").isString() ? node.path("name").asString() : null,
                     PerformanceSettings.fromNode(node.get("performance")),
-                    batchTimeout
+                    batchTimeout,
+                    stringListMap(node.get("languageSkills"))
             );
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private List<Map<String, Object>> decorateRuns(List<Map<String, Object>> runs) {
+        List<Map<String, Object>> decorated = new ArrayList<>();
+        for (Map<String, Object> run : runs) {
+            decorated.add(RunViews.decorate(new LinkedHashMap<>(run)));
+        }
+        return decorated;
+    }
+
+    private Map<String, List<String>> stringListMap(JsonNode node) {
+        Map<String, List<String>> values = new LinkedHashMap<>();
+        if (node == null || !node.isObject()) {
+            return values;
+        }
+        node.propertyNames().forEach(name -> values.put(name, stringList(node.get(name))));
+        return values;
     }
 
     private List<String> stringList(JsonNode node) {
