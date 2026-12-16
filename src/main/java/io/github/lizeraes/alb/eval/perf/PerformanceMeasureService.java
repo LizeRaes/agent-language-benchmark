@@ -311,7 +311,7 @@ public class PerformanceMeasureService {
         finished.put("finished_at", Instant.now().toString());
         finished.put("status", wrote && error == null ? "succeeded" : "failed");
         finished.put("error", error);
-        finished.put("stdout_path", sessionOut.toString());
+        finished.put("stdout_path", artifacts.reference(sessionOut));
         repository.updatePerfSession(sessionId, finished);
         if (mergeIntoRunMetrics && wrote) {
             mergeRuntimeMetrics(runId, metrics);
@@ -346,7 +346,7 @@ public class PerformanceMeasureService {
             return null;
         }
         Object workspace = run.get("workspace_path");
-        if (workspace == null || String.valueOf(workspace).isBlank() || !Files.isDirectory(Path.of(String.valueOf(workspace)))) {
+        if (workspace == null || String.valueOf(workspace).isBlank() || !Files.isDirectory(workspaces.existing(String.valueOf(run.get("id")), "agent"))) {
             return null;
         }
         String status = String.valueOf(run.getOrDefault("status", ""));
@@ -362,7 +362,7 @@ public class PerformanceMeasureService {
         if (workspace == null || String.valueOf(workspace).isBlank()) {
             return "No stored workspace — the agent never produced code.";
         }
-        if (!Files.isDirectory(Path.of(String.valueOf(workspace)))) {
+        if (!Files.isDirectory(workspaces.existing(String.valueOf(run.get("id")), "agent"))) {
             return "Workspace directory is missing.";
         }
         return "Run is not finished far enough to measure.";
@@ -370,17 +370,13 @@ public class PerformanceMeasureService {
 
     private Path evalWorkspace(Map<String, Object> run, TaskDefinition task, LanguageId language) throws Exception {
         String runId = String.valueOf(run.get("id"));
-        Object stored = run.get("eval_workspace_path");
-        if (stored != null && Files.isDirectory(Path.of(String.valueOf(stored)))) {
-            return Path.of(String.valueOf(stored));
-        }
-        Path conventional = properties.workspacesDir().resolve(runId).resolve("eval");
+        Path conventional = workspaces.existing(runId, "eval");
         if (Files.isDirectory(conventional)) {
             return conventional;
         }
-        Path agent = Path.of(String.valueOf(run.get("workspace_path")));
+        Path agent = workspaces.existing(runId, "agent");
         Path eval = workspaces.createEvalWorkspace(runId, agent, task, language);
-        repository.updateRun(runId, Map.of("eval_workspace_path", eval.toString()));
+        repository.updateRun(runId, Map.of("eval_workspace_path", "workspaces/" + runId + "/eval"));
         return eval;
     }
 
@@ -436,7 +432,7 @@ public class PerformanceMeasureService {
             imported.put("settings_json", "{\"imported\":true}");
             imported.put("tracks", "out_of_the_box");
             imported.put("error", null);
-            imported.put("stdout_path", log.toString());
+            imported.put("stdout_path", artifacts.reference(log));
             repository.insertPerfSession(imported);
             repository.replacePerfMetrics(sessionId, metrics);
             Map<String, Object> row = new LinkedHashMap<>();
@@ -455,7 +451,7 @@ public class PerformanceMeasureService {
         if (path == null || !Files.isRegularFile(path)) {
             return;
         }
-        repository.upsertArtifact(runId, kind, path.toString(), "text/plain", Files.size(path), artifacts.sha256(path));
+        repository.upsertArtifact(runId, kind, artifacts.reference(path), "text/plain", Files.size(path), artifacts.sha256(path));
     }
 
     private static void appendLog(Path from, Path to) throws Exception {

@@ -2,6 +2,9 @@ package io.github.lizeraes.alb.api;
 
 import io.github.lizeraes.alb.config.AlbProperties;
 import io.github.lizeraes.alb.experiment.ExperimentLabel;
+import io.github.lizeraes.alb.experiment.ExperimentParameters;
+import io.github.lizeraes.alb.experiment.RunViews;
+import io.github.lizeraes.alb.security.SecretRedactor;
 import io.github.lizeraes.alb.persistence.RunRepository;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -42,7 +45,7 @@ public class ExportController {
             @RequestParam(required = false) String language,
             @RequestParam(required = false) String agent
     ) throws Exception {
-        List<Map<String, Object>> runs = repository.listRuns(experimentId, taskId, language, agent, null, null, false, comparisonId);
+        List<Map<String, Object>> runs = repository.listRuns(experimentId, taskId, language, agent, null, null, false, comparisonId, true);
         List<Map<String, Object>> payload = new ArrayList<>();
         for (Map<String, Object> run : runs) {
             Map<String, Object> row = new LinkedHashMap<>(run);
@@ -52,7 +55,16 @@ public class ExportController {
                     run.get("run_number"),
                     String.valueOf(run.get("id"))
             ));
-            row.put("metrics", repository.metricsFor(String.valueOf(run.get("id"))));
+            String runId = String.valueOf(run.get("id"));
+            Map<String, Object> configuration = RunViews.configuration(run, jsonMapper);
+            row.put("runSchemaVersion", configuration.get("schemaVersion"));
+            row.put("inputParameters", RunViews.inputParameters(configuration));
+            row.put("executionProvenance", RunViews.provenance(run, configuration, jsonMapper));
+            row.put("metrics", repository.metricsFor(runId));
+            row.put("artifactReferences", RunViews.artifacts(repository.artifactsFor(runId)));
+            if (experimentId != null) {
+                row.put("reused", !experimentId.equals(run.get("experiment_id")));
+            }
             payload.add(row);
         }
         if ("csv".equalsIgnoreCase(format)) {
@@ -68,7 +80,7 @@ public class ExportController {
         body.put("experimentId", experimentId);
         body.put("sampleSize", payload.size());
         body.put("runs", payload);
-        byte[] json = jsonMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(body);
+        byte[] json = SecretRedactor.redact(jsonMapper.writerWithDefaultPrettyPrinter().writeValueAsString(body)).getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"alb-results.json\"")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -76,10 +88,25 @@ public class ExportController {
     }
 
     private String toCsv(List<Map<String, Object>> rows) {
-        List<String> headers = List.of(
+        List<String> headers = new ArrayList<>(List.of(
                 "run_label", "batch_number", "batch_run_number", "run_number", "id", "experiment_id", "task_id", "category", "language", "agent", "model", "tooling_profile",
-                "attempt_number", "status", "success", "tests_passed", "tests_failed", "tests_total"
-        );
+                "attempt_number", "status", "success", "tests_passed", "tests_failed", "tests_total", "reused"
+        ));
+        List<String> parameterIds = ExperimentParameters.DEFINITIONS.stream().filter(ExperimentParameters.Definition::supported)
+                .map(ExperimentParameters.Definition::id).toList();
+        parameterIds.forEach(id -> headers.add("parameter." + id));
+        for (Map<String, Object> row : rows) {
+            var parameters = (Map<?, ?>) row.get("inputParameters");
+            parameterIds.forEach(id -> row.put("parameter." + id, parameters.get(id)));
+            for (Object value : (List<?>) row.get("metrics")) {
+                var metric = (Map<?, ?>) value;
+                String header = "metric." + metric.get("name");
+                if (!headers.contains(header)) {
+                    headers.add(header);
+                }
+                row.put(header, metric.get("value"));
+            }
+        }
         StringBuilder csv = new StringBuilder();
         csv.append("# ").append(properties.getAttribution()).append('\n');
         csv.append("# version=").append(properties.getVersion()).append(" sampleSize=").append(rows.size()).append('\n');
@@ -97,7 +124,7 @@ public class ExportController {
         if (value == null) {
             return "";
         }
-        String text = String.valueOf(value);
+        String text = SecretRedactor.redact(value instanceof Map<?, ?> ? jsonMapper.writeValueAsString(value) : String.valueOf(value));
         if (text.contains(",") || text.contains("\"") || text.contains("\n")) {
             return "\"" + text.replace("\"", "\"\"") + "\"";
         }

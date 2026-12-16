@@ -4,6 +4,7 @@ import io.github.lizeraes.alb.api.dto.ExperimentRequestDto;
 import io.github.lizeraes.alb.api.dto.RunGroupRequest;
 import io.github.lizeraes.alb.config.AlbProperties;
 import io.github.lizeraes.alb.experiment.ExperimentRequest;
+import io.github.lizeraes.alb.experiment.ExperimentParameters;
 import io.github.lizeraes.alb.experiment.ExperimentService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -51,12 +52,13 @@ public class ExperimentController {
     @PostMapping("/run")
     public Map<String, Object> run(@RequestBody ExperimentRequestDto dto) {
         String id = experiments.start(toRequest(dto), dto.description());
+        Map<String, Object> experiment = experiments.get(id);
         return Map.of(
                 "experimentId", id,
                 "batchId", id,
                 "comparisonId", id,
-                "status", "running",
-                "name", experiments.get(id).get("name")
+                "status", experiment.get("status"),
+                "name", experiment.get("name")
         );
     }
 
@@ -97,12 +99,26 @@ public class ExperimentController {
         return experiments.list();
     }
 
+    @GetMapping("/parameters")
+    public List<ExperimentParameters.Definition> parameters() {
+        return ExperimentParameters.DEFINITIONS;
+    }
+
     @GetMapping("/{id}")
     public Map<String, Object> one(@PathVariable String id) {
         return experiments.get(id);
     }
 
     private ExperimentRequest toRequest(ExperimentRequestDto dto) {
+        Map<String, List<String>> selections = dto.parameterSelections() == null ? Map.of() : dto.parameterSelections();
+        for (String id : selections.keySet()) {
+            if (!List.of("taskId", "language", "agent", "toolingProfile").contains(id)) {
+                throw new IllegalArgumentException("Parameter cannot be selected this way: " + id);
+            }
+            if (selections.get(id) == null || selections.get(id).isEmpty()) {
+                throw new IllegalArgumentException("Select at least one value for " + id);
+            }
+        }
         Duration timeout = dto.timeout() == null || dto.timeout().isBlank()
                 ? properties.getDefaultTimeout()
                 : Duration.parse(dto.timeout());
@@ -110,11 +126,11 @@ public class ExperimentController {
                 ? null
                 : Duration.parse(dto.batchTimeout());
         return new ExperimentRequest(
-                dto.taskIds(),
-                dto.languages(),
-                dto.agents(),
+                selections.getOrDefault("taskId", dto.taskIds()),
+                selections.getOrDefault("language", dto.languages()),
+                selections.getOrDefault("agent", dto.agents()),
                 dto.models(),
-                dto.toolingProfiles(),
+                selections.getOrDefault("toolingProfile", dto.toolingProfiles()),
                 dto.repetitions() == null ? 1 : dto.repetitions(),
                 dto.concurrency() == null ? 1 : dto.concurrency(),
                 timeout,
@@ -123,7 +139,12 @@ public class ExperimentController {
                 dto.name(),
                 dto.performance(),
                 batchTimeout,
-                dto.languageSkills()
+                dto.languageSkills(),
+                dto.agentModels(),
+                dto.reusedRunIds(),
+                dto.researchQuestion(),
+                dto.hypothesis(),
+                Boolean.TRUE.equals(dto.reuseOnly())
         );
     }
 }

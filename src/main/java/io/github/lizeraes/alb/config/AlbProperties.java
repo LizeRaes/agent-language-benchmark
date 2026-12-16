@@ -10,6 +10,7 @@ public class AlbProperties {
 
     private String version = "0.1.0";
     private Path dataDir = Path.of("data");
+    private Path privateDir;
     private Path tasksDir = Path.of("tasks");
     private Path skillsDir = Path.of("skills");
     private Path frontendDir = Path.of("frontend/dist");
@@ -32,6 +33,18 @@ public class AlbProperties {
 
     public void setDataDir(Path dataDir) {
         this.dataDir = dataDir;
+    }
+
+    public Path getPrivateDir() {
+        Path directory = privateDir == null ? dataDir.resolveSibling(dataDir.getFileName() + "-private") : privateDir;
+        if (directory.toAbsolutePath().normalize().startsWith(dataDir.toAbsolutePath().normalize())) {
+            throw new IllegalArgumentException("The private runtime directory must be outside the shareable data directory");
+        }
+        return directory;
+    }
+
+    public void setPrivateDir(Path privateDir) {
+        this.privateDir = privateDir;
     }
 
     public Path getTasksDir() {
@@ -103,6 +116,6 @@ public class AlbProperties {
     }
 
     public Path workspacesDir() {
-        return dataDir.resolve("workspaces");
+        return getPrivateDir().resolve("workspaces");
     }
 }

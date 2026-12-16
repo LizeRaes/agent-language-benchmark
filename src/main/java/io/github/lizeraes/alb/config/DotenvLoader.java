@@ -47,6 +47,13 @@ public final class DotenvLoader {
         return null;
     }
 
+    public static synchronized Map<String, String> values() {
+        refresh();
+        Map<String, String> values = new LinkedHashMap<>(System.getenv());
+        values.putAll(FILE_VALUES);
+        return values;
+    }
+
     public static Optional<String> optional(String key) {
         return Optional.ofNullable(get(key)).filter(v -> !v.isBlank());
     }

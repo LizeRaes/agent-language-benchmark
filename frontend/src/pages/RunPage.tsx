@@ -20,12 +20,15 @@ type RunDetail = {
   experiment_id?: string;
   language: string;
   languageLabel?: string;
+  languageKey?: string;
   agent: string;
   agentLabel?: string;
   model?: string;
   modelSnapshot?: string;
   model_snapshot?: string;
   config_json?: string;
+  inputParameters?: Record<string, unknown>;
+  executionProvenance?: Record<string, unknown>;
   prompt_text?: string;
   error?: string;
   invalid_reason?: string;
@@ -33,9 +36,9 @@ type RunDetail = {
   archive_comment?: string;
   created_at?: string;
   metrics: Array<{ name: string; value: number | null; unit: string; source: string }>;
-  events: Array<{ seq: number; type: string; payload_json: string }>;
+  events: TimelineEvent[];
   timeline?: TimelineEvent[];
-  artifacts: Array<{ kind: string; path: string; bytes: number }>;
+  artifacts: Array<{ kind: string; path: string; bytes?: number; available?: boolean }>;
   live?: LiveRun;
   finalMessage?: string | null;
   runLabel?: string;
@@ -187,14 +190,18 @@ export default function RunPage() {
         )}
       </div>
 
+      {run.executionProvenance && <details className="card log-details">
+        <summary>Execution provenance</summary>
+        <pre>{JSON.stringify(run.executionProvenance, null, 2)}</pre>
+      </details>}
       <details className="card log-details">
-        <summary>Prompt, metrics and raw artifacts</summary>
+        <summary>Prompt, metrics and artifacts</summary>
         <div className="grid two">
           <div>
             <h3>Prompt</h3>
             <pre>{run.prompt_text}</pre>
             <h3>Configuration</h3>
-            <pre>{pretty(run.config_json)}</pre>
+            <pre>{run.inputParameters ? JSON.stringify(run.inputParameters, null, 2) : pretty(run.config_json)}</pre>
           </div>
           <div>
             <h3>Metrics</h3>
@@ -212,11 +219,12 @@ export default function RunPage() {
             </table>
           </div>
         </div>
-        <h3>Raw files</h3>
+        <h3>Stored artifacts</h3>
         <div className="row toolbar">
           {run.artifacts.map((item) => (
-            <button key={item.kind} className={item.kind === kind ? "" : "secondary"} onClick={() => loadArtifact(item.kind)}>
-              {item.kind}
+            <button key={item.kind} className={item.kind === kind ? "" : "secondary"}
+              disabled={item.available === false} onClick={() => loadArtifact(item.kind)}>
+              {item.kind}{item.available === false ? " · unavailable" : ""}
             </button>
           ))}
         </div>
@@ -297,9 +305,9 @@ function finalMessageOf(run: RunDetail): string | null {
 
 function activityRows(run: RunDetail | null, finalMessage: string | null): Array<{ seq: number; ts?: string; readable: string }> {
   if (!run) return [];
-  const events = run.timeline && run.timeline.length > 0
+  const events: TimelineEvent[] = run.timeline && run.timeline.length > 0
     ? run.timeline
-    : run.events.map((event) => ({ seq: event.seq, payload_json: event.payload_json, readable: null as string | null }));
+    : run.events.map((event) => ({ ...event, readable: null }));
   const rows: Array<{ seq: number; ts?: string; readable: string }> = [];
   for (const event of events) {
     const kind = payloadType(event.payload_json);

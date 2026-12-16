@@ -12,7 +12,6 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -99,7 +98,8 @@ public class AcceptanceEvaluator {
             CancellationToken cancellation,
             Map<String, String> extraEnv
     ) throws IOException, InterruptedException {
-        List<String> shell = Arrays.asList("bash", "-lc", command);
+        // The evaluator inherits the measured runtime PATH, without reloading user login scripts.
+        List<String> shell = List.of("bash", "-c", command);
         return commandRunner.run(new CommandRequest(
                 shell,
                 workspace,

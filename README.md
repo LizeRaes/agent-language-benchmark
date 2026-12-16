@@ -4,7 +4,9 @@ A reproducible framework for measuring AI coding-agent effectiveness across prog
 
 ## Setup
 
-### 1. Set the four API keys
+### 1. Authenticate the agents you plan to use
+
+For Codex on a company-managed Mac, start with [ChatGPT sign-in](#codex-cli-on-a-company-managed-mac) when both Codex API key variables are unset. For agents you want to run with API keys, set the relevant variables.
 
 ```bash
 export ANTHROPIC_API_KEY=...
@@ -92,7 +94,7 @@ Unavailable metrics are stored as `null` with an explanation. Provider-reported,
 | Python | Implemented | `python3 -m unittest` |
 | TypeScript | Implemented | Node.js test runner with type stripping |
 
-Optional **language skills** live in `skills/<language>/<skill-id>.md` (see `skills/README.md`). Launch batch can select **Without a skill** plus any dropped files. That expands the matrix to task × agent × language × skill, and the extra variants show up as language columns such as **Java + virtual threads**.
+Drop a Markdown file or a folder with `SKILL.md` under `skills/<language>/` and refresh **Launch batch** to discover it. The app records the selected skill's content fingerprint automatically. See [Language skills](skills/README.md) for the formats and proposed Git import workflow.
 
 Integrations are **implemented** at the adapter and task-runner level. A given machine still needs the CLI installed and authenticated before that agent can produce a real attempt. Enhanced agent tooling options are **planned**.
 
@@ -136,7 +138,20 @@ Each adapter uses the official CLI mechanism:
 
 Existing authenticated CLI installations are reused. The UI reports whether each agent is installed and authenticated, installed but unauthenticated, missing, or failing to start.
 
-Credentials are never written to the database, logs, prompts, exports, or Git. Evaluation processes do not receive provider API keys.
+The framework keeps provider keys out of evaluation processes and filters stored outputs and exports for credentials. Use the shareable data audit before publishing diagnostics.
+
+### Codex CLI on a company-managed Mac
+
+Open Terminal and check that Codex is available and which sign-in method it is using.
+
+```sh
+codex --version
+codex login status
+```
+
+If `OPENAI_API_KEY` and `CODEX_API_KEY` are both unset in the shell and the repo's `.env`, the dashboard can reuse your Codex CLI's ChatGPT session. If the status says `Logged in using ChatGPT`, start the dashboard from the same macOS account and Terminal environment, then open **Agents → Codex → Live test** to check that the CLI can run a request.
+
+If you're signed out, run `codex login` and complete the browser sign-in with the ChatGPT account and workspace approved for your work. If the browser callback is blocked and your workspace permits device sign-in, use `codex login --device-auth` and follow the prompts. Check `codex login status` again, then run **Live test**. [Codex authentication guide](https://learn.chatgpt.com/docs/auth?surface=cli)
 
 ## How benchmarks work
 
@@ -171,12 +186,24 @@ HumanEval (MIT) and MultiPL-E were reviewed as public sources. MultiPL-E's machi
 
 ## Architecture
 
-- **Java 25 / Spring Boot 4** backend and orchestration
-- **React + TypeScript + Vite** dashboard on `http://localhost:8080`
-- **SQLite** via JDBC, with SQL migrations and file-backed artifacts
-- **Agent CLI adapters** for Cursor, Codex, Claude Code, and Gemini
-- Isolated per-attempt workspaces; evaluation runs without provider credentials
-- Results stored in `data/alb.sqlite` and `data/artifacts/`
+See [Architecture](docs/ARCHITECTURE.md) for the current system and the planned refactoring, including historical run reuse and shareable data.
+
+## Reuse and share run history
+
+The app upgrades older SQLite databases on startup. In **Launch batch**, use **Historical runs** to include finished runs alongside new attempts. **Use only finished runs** creates an experiment without calling an agent. The original batch, metrics and available artifacts remain linked to the reused run. Historical settings that were never recorded appear as unknown.
+
+Stop the dashboard before preparing or checking a dataset. From the repository directory, build and check a shareable copy with:
+
+```sh
+python3 scripts/share_data.py prepare data /tmp/alb-shareable
+python3 scripts/share_data.py audit /tmp/alb-shareable
+```
+
+Use `--identities-file` before the subcommand to supply additional operator names, aliases or machine names, one per line. The report lists omitted content and artifact references withheld during cleanup. Review included free-form text before publishing because a scanner cannot identify every name or arbitrary secret. The prepared copy excludes workspaces and other private runtime files.
+
+For GitHub, use the prepared directory as the dataset and review its contents for credentials, personal information, and material you have permission to publish. The normal checkout ignores the active data and private runtime directories.
+
+To make the sanitized copy the active local dataset, run `python3 scripts/share_data.py install data` with the dashboard stopped. This verifies the replacement and moves the original tree to the ignored `data-private/legacy-data/` directory. Keep that directory private. Older workspaces are still available locally for evaluation. New workspaces and agent settings are stored under `data-private/`.
 
 ## Adding agents, languages, and tasks
 

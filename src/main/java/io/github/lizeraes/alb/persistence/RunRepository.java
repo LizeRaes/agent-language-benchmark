@@ -1,6 +1,7 @@
 package io.github.lizeraes.alb.persistence;
 
 import io.github.lizeraes.alb.domain.MetricValue;
+import io.github.lizeraes.alb.security.SecretRedactor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -30,10 +31,10 @@ public class RunRepository {
                 .param("id", id)
                 .param("created", now.toString())
                 .param("updated", now.toString())
-                .param("name", name)
-                .param("summary", summary)
-                .param("description", description)
-                .param("request", requestJson)
+                .param("name", SecretRedactor.redact(name))
+                .param("summary", SecretRedactor.redact(summary))
+                .param("description", SecretRedactor.redact(description))
+                .param("request", SecretRedactor.redact(requestJson))
                 .param("planned", planned)
                 .param("concurrency", concurrency)
                 .param("batch_number", batchNumber)
@@ -50,11 +51,17 @@ public class RunRepository {
                 .param("id", id)
                 .param("status", status)
                 .param("updated", Instant.now().toString())
-                .param("error", error)
+                .param("error", SecretRedactor.redact(error))
                 .update();
     }
 
     public void insertRun(Map<String, Object> fields) {
+        Map<String, Object> safe = new LinkedHashMap<>(fields);
+        for (String column : List.of("config_json", "environment_json", "prompt_text")) {
+            if (safe.get(column) instanceof String text) {
+                safe.put(column, SecretRedactor.redact(text));
+            }
+        }
         jdbc.sql("""
                         INSERT INTO runs(id, experiment_id, task_id, task_family, task_version, category, language, skill_id, skill_name, agent, model,
                                          tooling_profile, attempt_number, run_number, batch_run_number, status, created_at, config_json, environment_json,
@@ -63,7 +70,7 @@ public class RunRepository {
                                 :tooling_profile, :attempt_number, :run_number, :batch_run_number, :status, :created_at, :config_json, :environment_json,
                                 :prompt_text, :workspace_path)
                         """)
-                .params(fields)
+                .params(safe)
                 .update();
     }
 
@@ -108,7 +115,7 @@ public class RunRepository {
     public void updateRun(String id, Map<String, Object> fields) {
         StringBuilder sql = new StringBuilder("UPDATE runs SET ");
         boolean first = true;
-        Map<String, Object> params = new LinkedHashMap<>(fields);
+        Map<String, Object> params = redactedFields(fields);
         params.put("id", id);
         for (String key : fields.keySet()) {
             if (!first) {
@@ -133,7 +140,7 @@ public class RunRepository {
                     .param("value", metric.value())
                     .param("unit", metric.unit())
                     .param("source", metric.source().id())
-                    .param("explanation", metric.explanation())
+                    .param("explanation", SecretRedactor.redact(metric.explanation()))
                     .update();
         }
     }
@@ -147,7 +154,7 @@ public class RunRepository {
                 .param("seq", seq)
                 .param("ts", Instant.now().toString())
                 .param("type", type)
-                .param("payload", payload)
+                .param("payload", SecretRedactor.redact(payload))
                 .update();
     }
 
@@ -279,6 +286,25 @@ public class RunRepository {
                 .listOfRows());
     }
 
+    public void addReusedRun(String experimentId, String runId) {
+        jdbc.sql("""
+                INSERT INTO experiment_reused_runs(experiment_id, run_id)
+                VALUES (:experiment, :run)
+                ON CONFLICT(experiment_id, run_id) DO NOTHING
+                """).param("experiment", experimentId).param("run", runId).update();
+    }
+
+    public List<Map<String, Object>> reusedRuns(String experimentId) {
+        return jdbc.sql("""
+                SELECT r.*, e.batch_number, e.name AS experiment_name
+                FROM experiment_reused_runs members
+                JOIN runs r ON r.id = members.run_id
+                LEFT JOIN experiments e ON e.id = r.experiment_id
+                WHERE members.experiment_id = :experiment
+                ORDER BY r.created_at DESC
+                """).param("experiment", experimentId).query().listOfRows();
+    }
+
     public List<Map<String, Object>> listRuns(String experimentId, String taskId, String language, String agent, String model, String category) {
         return listRuns(experimentId, taskId, language, agent, model, category, false, null);
     }
@@ -296,6 +322,13 @@ public class RunRepository {
             String category,
             boolean includeArchived,
             String comparisonId
+    ) {
+        return listRuns(experimentId, taskId, language, agent, model, category, includeArchived, comparisonId, false);
+    }
+
+    public List<Map<String, Object>> listRuns(
+            String experimentId, String taskId, String language, String agent, String model, String category,
+            boolean includeArchived, String comparisonId, boolean includeReused
     ) {
         StringBuilder sql = new StringBuilder("""
                 SELECT r.*, e.batch_number, e.name AS experiment_name
@@ -315,7 +348,15 @@ public class RunRepository {
                     """);
             params.put("comparison_id", comparisonId);
         } else if (notBlank(experimentId)) {
-            sql.append(" AND r.experiment_id = :experiment_id");
+            if (includeReused) {
+                sql.append("""
+                         AND (r.experiment_id = :experiment_id OR r.id IN (
+                             SELECT run_id FROM experiment_reused_runs WHERE experiment_id = :experiment_id
+                         ))
+                        """);
+            } else {
+                sql.append(" AND r.experiment_id = :experiment_id");
+            }
             params.put("experiment_id", experimentId);
         }
         if (notBlank(taskId)) {
@@ -417,7 +458,7 @@ public class RunRepository {
                             last_activity_note = :note
                         WHERE status IN ('preparing', 'agent_running', 'evaluating')
                         """)
-                .param("error", error)
+                .param("error", SecretRedactor.redact(error))
                 .param("finished", now.toString())
                 .param("note", error)
                 .update();
@@ -437,8 +478,8 @@ public class RunRepository {
                         WHERE id = :id
                         """)
                 .param("id", id)
-                .param("name", name)
-                .param("description", description)
+                .param("name", SecretRedactor.redact(name))
+                .param("description", SecretRedactor.redact(description))
                 .param("updated", Instant.now().toString())
                 .update();
     }
@@ -484,7 +525,7 @@ public class RunRepository {
                             """)
                     .param("id", runId)
                     .param("ts", now.toString())
-                    .param("comment", comment)
+                    .param("comment", SecretRedactor.redact(comment))
                     .update();
         }
     }
@@ -505,10 +546,10 @@ public class RunRepository {
                 .param("batch_id", batchId)
                 .param("created", now.toString())
                 .param("updated", now.toString())
-                .param("name", name)
-                .param("description", description)
-                .param("summary", summary)
-                .param("request", requestJson)
+                .param("name", SecretRedactor.redact(name))
+                .param("description", SecretRedactor.redact(description))
+                .param("summary", SecretRedactor.redact(summary))
+                .param("request", SecretRedactor.redact(requestJson))
                 .update();
     }
 
@@ -518,6 +559,7 @@ public class RunRepository {
                         SELECT :comparison_id, id
                         FROM runs
                         WHERE experiment_id = :experiment_id
+                            OR id IN (SELECT run_id FROM experiment_reused_runs WHERE experiment_id = :experiment_id)
                         ON CONFLICT(comparison_id, run_id) DO NOTHING
                         """)
                 .param("comparison_id", comparisonId)
@@ -568,8 +610,8 @@ public class RunRepository {
                         WHERE id = :id
                         """)
                 .param("id", id)
-                .param("name", name)
-                .param("description", description)
+                .param("name", SecretRedactor.redact(name))
+                .param("description", SecretRedactor.redact(description))
                 .param("updated", Instant.now().toString())
                 .update();
     }
@@ -620,14 +662,14 @@ public class RunRepository {
                         INSERT INTO perf_sessions(id, run_id, created_at, finished_at, status, settings_json, tracks, error, stdout_path)
                         VALUES (:id, :run_id, :created_at, :finished_at, :status, :settings_json, :tracks, :error, :stdout_path)
                         """)
-                .params(fields)
+                .params(redactedFields(fields))
                 .update();
     }
 
     public void updatePerfSession(String id, Map<String, Object> fields) {
         StringBuilder sql = new StringBuilder("UPDATE perf_sessions SET ");
         boolean first = true;
-        Map<String, Object> params = new LinkedHashMap<>(fields);
+        Map<String, Object> params = redactedFields(fields);
         params.put("id", id);
         for (String key : fields.keySet()) {
             if (!first) {
@@ -731,5 +773,10 @@ public class RunRepository {
 
     private Optional<Map<String, Object>> firstRow(List<Map<String, Object>> rows) {
         return rows.stream().findFirst();
+    }
+    private static Map<String, Object> redactedFields(Map<String, Object> fields) {
+        Map<String, Object> safe = new LinkedHashMap<>();
+        fields.forEach((key, value) -> safe.put(key, value instanceof String text ? SecretRedactor.redact(text) : value));
+        return safe;
     }
 }

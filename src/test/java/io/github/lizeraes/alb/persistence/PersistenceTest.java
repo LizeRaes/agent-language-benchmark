@@ -2,6 +2,14 @@ package io.github.lizeraes.alb.persistence;
 
 import io.github.lizeraes.alb.domain.RunStatus;
 import io.github.lizeraes.alb.experiment.ExperimentService;
+import io.github.lizeraes.alb.experiment.ExperimentRequest;
+import io.github.lizeraes.alb.experiment.RunOrchestrator;
+import io.github.lizeraes.alb.experiment.PlannedAttempt;
+import io.github.lizeraes.alb.agent.AgentSettingsStore;
+import io.github.lizeraes.alb.domain.AgentId;
+import io.github.lizeraes.alb.domain.LanguageId;
+import io.github.lizeraes.alb.domain.ToolingProfile;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -12,8 +20,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -52,6 +62,66 @@ class PersistenceTest {
 
     @Autowired
     DatabaseBackupService backups;
+
+    @Autowired
+    RunOrchestrator orchestrator;
+
+    @Autowired
+    AgentSettingsStore settings;
+
+    @Autowired
+    JsonMapper mapper;
+
+    @Test
+    void oneFinishedRunCanBeCarriedIntoMultipleExperimentsWithoutExecution() {
+        String sourceBatch = UUID.randomUUID().toString();
+        String runId = UUID.randomUUID().toString();
+        repository.insertExperiment(sourceBatch, "Source", "", null, "{}", 1, 1, repository.nextBatchNumber());
+        jdbc.sql("""
+                INSERT INTO runs(id, experiment_id, task_id, category, language, agent, tooling_profile, attempt_number,
+                                 status, created_at, config_json)
+                VALUES (:id, :source, 'ledger-from-scratch', 'from_scratch', 'java', 'codex', 'baseline', 1,
+                        'succeeded', :created, '{}')
+                """).param("id", runId).param("source", sourceBatch).param("created", Instant.now().toString()).update();
+
+        ExperimentRequest request = new ExperimentRequest(List.of(), List.of(), List.of(), List.of(),
+                List.of(), 1, 1, null, null, false, "Reuse evidence", null, null,
+                Map.of(), Map.of(), List.of(runId, runId), "What changes?", null, true);
+        assertEquals(0, experiments.preview(request).get("plannedAttempts"));
+        assertEquals(1, experiments.preview(request).get("reusedRuns"));
+        String firstBatch = experiments.start(request);
+        String secondBatch = experiments.start(request);
+        assertEquals(1, repository.reusedRuns(firstBatch).size());
+        assertEquals(1, repository.reusedRuns(secondBatch).size());
+        assertTrue(repository.queuedRuns(firstBatch).isEmpty());
+        assertEquals(sourceBatch, repository.findRun(runId).orElseThrow().get("experiment_id"));
+        assertEquals("succeeded", experiments.get(firstBatch).get("status"));
+        var comparison = experiments.createGroup("Both selections", null, List.of(), List.of(firstBatch, secondBatch));
+        assertEquals(1, repository.countComparisonRuns(String.valueOf(comparison.get("id"))));
+    }
+
+    @Test
+    void queuedConfigurationKeepsAgentSettingsAfterTheGlobalSettingsChange() {
+        String batch = UUID.randomUUID().toString();
+        repository.insertExperiment(batch, "Snapshot", "", null, "{}", 1, 1, repository.nextBatchNumber());
+        Map<String, String> original = settings.get("codex");
+        try {
+            settings.put("codex", Map.of("model", "gpt-5.1-codex", "search", "false", "sandbox", "read-only"));
+            Map<String, String> snapshot = orchestrator.snapshotSettings(AgentId.CODEX);
+            String run = orchestrator.createQueuedRun(batch, new PlannedAttempt("ledger-from-scratch", LanguageId.JAVA,
+                    AgentId.CODEX, "", ToolingProfile.BASELINE, 1, false), Duration.ofMinutes(2), snapshot, Map.of());
+            settings.put("codex", Map.of("model", "gpt-5.2", "search", "true", "sandbox", "workspace-write"));
+            var stored = repository.findRun(run).orElseThrow();
+            var config = mapper.readTree(String.valueOf(stored.get("config_json")));
+            assertEquals("gpt-5.1-codex", stored.get("model"));
+            assertEquals("false", config.path("agentSettings").path("search").asString());
+            assertEquals("read-only", config.path("agentSettings").path("sandbox").asString());
+            assertEquals("disabled", config.path("skillState").asString());
+        } finally {
+            settings.put("codex", original);
+            repository.updateExperimentStatus(batch, "cancelled", null);
+        }
+    }
 
     @Test
     void inFlightRunsCloseOnRecoverAndBackupIsWritten() throws Exception {

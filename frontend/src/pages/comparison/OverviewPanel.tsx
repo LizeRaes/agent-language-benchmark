@@ -473,7 +473,7 @@ function tokenTooltip(
     ["Reasoning", src?.["tokens.reasoning"]],
     ["Unclassified", src?.["tokens.unclassified"]],
     ["Provider total", src?.["tokens.reported_total"]]
-  ];
+  ] as const;
   for (const [label, value] of detail) {
     if (value != null) {
       lines.push(`${label}: ${Math.round(value).toLocaleString()}`);
@@ -505,7 +505,7 @@ function costTooltip(point: InteractionPoint, mode: "adjusted" | "raw"): string 
     ["Cache reads", src?.["cost.cache_read_cents"]],
     ["Output", src?.["cost.output_cents"]],
     ["Reasoning", src?.["cost.reasoning_cents"]]
-  ];
+  ] as const;
   for (const [label, cents] of parts) {
     if (cents != null) {
       lines.push(`${label}: ${usd(cents)}`);

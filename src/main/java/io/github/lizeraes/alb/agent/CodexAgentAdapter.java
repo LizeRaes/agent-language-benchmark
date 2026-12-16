@@ -27,9 +27,9 @@ public class CodexAgentAdapter extends AbstractCliAdapter {
     private static final String SETUP = """
             Install: npm install -g @openai/codex
 
-            Authenticate (required). Copy `.env.example` to `.env` in this repo and set
-            OPENAI_API_KEY or CODEX_API_KEY, save, then click Live test — no dashboard restart.
-            Or run `codex login`.
+            Run `codex login status` to check your sign-in. If neither OPENAI_API_KEY nor
+            CODEX_API_KEY is set and you are signed out, run `codex login` and sign in
+            to your approved ChatGPT workspace in the browser. Then click Live test.
             """;
 
     @Override
@@ -134,7 +134,7 @@ public class CodexAgentAdapter extends AbstractCliAdapter {
                 ),
                 "codex login",
                 "OPENAI_API_KEY=\nCODEX_API_KEY=",
-                "Put the key in `.env` at the repo root (copy from `.env.example`). Save, then click Live test — no dashboard restart."
+                "If neither key is set, reuse your ChatGPT session. Check with `codex login status` and run `codex login` if signed out. Then click Live test."
         );
     }
 
@@ -159,7 +159,7 @@ public class CodexAgentAdapter extends AbstractCliAdapter {
         return status(executable.get(), version, AgentReadiness.INSTALLED,
                 apiKey
                         ? "CLI is installed and an OpenAI/Codex API key is in `.env`. Click Live test — no restart needed."
-                        : "CLI is installed. Save OPENAI_API_KEY in `.env` or run `codex login`, then Live test. No dashboard restart.",
+                        : "Check `codex login status`. If signed out, run `codex login` to sign in with ChatGPT, then click Live test.",
                 SETUP);
     }
 

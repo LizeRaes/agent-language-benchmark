@@ -173,8 +173,18 @@ export default function AgentsPage() {
                 <div className="notice" style={{ marginBottom: 16 }}>
                   <strong>Authenticate this agent</strong>
                   <p className="lede" style={{ margin: "8px 0" }}>
-                    Set the key in the environment of this dashboard process (preferred), or in a repo-root <code>.env</code>.
-                    Do not paste keys into this page. Then click Live test. A CLI login also works.
+                    {selectedAgent.agent === "codex" ? (
+                      <>
+                        If both API key variables are unset, run <code>codex login status</code>.
+                        If you’re signed out, run <code>codex login</code> and sign in with ChatGPT in your browser.
+                        Then click Live test.
+                      </>
+                    ) : (
+                      <>
+                        Set the key in the dashboard’s environment or in the repo’s <code>.env</code>, or sign in with the CLI.
+                        Then click Live test.
+                      </>
+                    )}
                   </p>
                   {(selectedAgent.guide.installCommands || []).map((command) => (
                     <CopyBlock key={command} text={command} />

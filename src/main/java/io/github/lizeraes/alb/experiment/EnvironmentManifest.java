@@ -18,12 +18,16 @@ public class EnvironmentManifest {
     public Map<String, Object> capture() {
         Map<String, Object> env = new LinkedHashMap<>();
         env.put("benchmarkVersion", properties.getVersion());
+        String revision = version("git", "rev-parse", "HEAD");
+        if (revision.matches("[0-9a-f]{40,64}")) {
+            env.put("frameworkRevision", revision);
+            env.put("frameworkWorkingTree", version("git", "status", "--porcelain", "--untracked-files=no").isEmpty() ? "clean" : "modified");
+        }
         env.put("osName", System.getProperty("os.name"));
         env.put("osVersion", System.getProperty("os.version"));
         env.put("osArch", System.getProperty("os.arch"));
         env.put("javaVersion", System.getProperty("java.version"));
         env.put("javaVendor", System.getProperty("java.vendor"));
-        env.put("javaHome", System.getProperty("java.home"));
         env.put("userLanguage", System.getProperty("user.language"));
         env.put("availableProcessors", Runtime.getRuntime().availableProcessors());
         env.put("maxMemoryBytes", Runtime.getRuntime().maxMemory());
@@ -76,7 +80,7 @@ public class EnvironmentManifest {
             String output = new String(process.getInputStream().readAllBytes()).trim();
             process.waitFor();
             int newline = output.indexOf('\n');
-            return newline > 0 ? output.substring(0, newline) : output;
+            return io.github.lizeraes.alb.security.SecretRedactor.redact(newline > 0 ? output.substring(0, newline) : output);
         } catch (Exception e) {
             return "unavailable";
         }

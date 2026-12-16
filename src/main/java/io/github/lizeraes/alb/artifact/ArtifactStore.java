@@ -27,7 +27,32 @@ public class ArtifactStore {
     public Path resolve(String runId, String filename) throws IOException {
         Path dir = runDir(runId);
         Files.createDirectories(dir);
-        return dir.resolve(filename);
+        Path file = dir.resolve(filename).normalize();
+        if (!file.startsWith(dir.normalize()) || file.equals(dir.normalize())) {
+            throw new IOException("Invalid artifact path");
+        }
+        return file;
+    }
+
+    public String reference(Path path) {
+        return properties.getDataDir().toAbsolutePath().normalize().relativize(path.toAbsolutePath().normalize())
+                .toString().replace('\\', '/');
+    }
+
+    public Path storedPath(String runId, String reference) throws IOException {
+        Path root = properties.artifactsDir().toAbsolutePath().normalize();
+        Path run = root.resolve(runId).normalize();
+        Path recorded = Path.of(reference);
+        for (int i = 0; i + 2 < recorded.getNameCount(); i++) {
+            if ("artifacts".equals(recorded.getName(i).toString()) && runId.equals(recorded.getName(i + 1).toString())) {
+                Path path = root.resolve(recorded.subpath(i + 1, recorded.getNameCount())).normalize();
+                if (run.startsWith(root) && path.startsWith(run) && path.toRealPath().startsWith(root.toRealPath())) {
+                    return path;
+                }
+                break;
+            }
+        }
+        throw new IOException("Artifact file is outside the run directory");
     }
 
     public StoredArtifact writeText(String runId, String filename, String content) throws IOException {
@@ -40,7 +65,7 @@ public class ArtifactStore {
     public StoredArtifact copy(String runId, String filename, Path source) throws IOException {
         Path path = resolve(runId, filename);
         if (Files.exists(source)) {
-            Files.copy(source, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.writeString(path, SecretRedactor.redact(Files.readString(source)), StandardCharsets.UTF_8);
         } else {
             Files.writeString(path, "");
         }

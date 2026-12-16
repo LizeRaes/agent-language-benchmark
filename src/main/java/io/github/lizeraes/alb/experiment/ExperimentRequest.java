@@ -19,8 +19,21 @@ public record ExperimentRequest(
         String name,
         PerformanceSettings performance,
         Duration batchTimeout,
-        Map<String, List<String>> languageSkills
+        Map<String, List<String>> languageSkills,
+        Map<String, List<String>> agentModels,
+        List<String> reusedRunIds,
+        String researchQuestion,
+        String hypothesis,
+        boolean reuseOnly
 ) {
+    public ExperimentRequest(List<String> taskIds, List<String> languages, List<String> agents, List<String> models,
+                             List<String> toolingProfiles, int repetitions, int concurrency, Duration timeout,
+                             Double costBudgetUsd, boolean runAll, String name, PerformanceSettings performance,
+                             Duration batchTimeout, Map<String, List<String>> languageSkills) {
+        this(taskIds, languages, agents, models, toolingProfiles, repetitions, concurrency, timeout, costBudgetUsd,
+                runAll, name, performance, batchTimeout, languageSkills, Map.of(), List.of(), null, null, false);
+    }
+
     public ExperimentRequest {
         if (repetitions < 1) {
             repetitions = 1;
@@ -43,12 +56,16 @@ public record ExperimentRequest(
         if (performance == null) {
             performance = PerformanceSettings.disabled();
         }
-        if (languageSkills == null) {
-            languageSkills = Map.of();
-        } else {
-            Map<String, List<String>> copy = new LinkedHashMap<>();
-            languageSkills.forEach((language, skills) -> copy.put(language, skills == null ? List.of() : List.copyOf(skills)));
-            languageSkills = Map.copyOf(copy);
+        languageSkills = copySelections(languageSkills);
+        agentModels = copySelections(agentModels);
+        reusedRunIds = reusedRunIds == null ? List.of() : List.copyOf(reusedRunIds);
+    }
+
+    private static Map<String, List<String>> copySelections(Map<String, List<String>> selections) {
+        Map<String, List<String>> copy = new LinkedHashMap<>();
+        if (selections != null) {
+            selections.forEach((key, values) -> copy.put(key, values == null ? List.of() : List.copyOf(values)));
         }
+        return Map.copyOf(copy);
     }
 }

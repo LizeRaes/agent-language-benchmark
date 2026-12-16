@@ -73,7 +73,7 @@ public class AgentController {
 
     @PostMapping("/{id}/test")
     public AgentTestResult test(@PathVariable String id) {
-        return registry.smokeTest(AgentId.fromId(id), properties.getDataDir());
+        return registry.smokeTest(AgentId.fromId(id), properties.getPrivateDir());
     }
 
     private AgentConfigView view(AgentAdapter adapter, AgentModelDiscovery discovery) {

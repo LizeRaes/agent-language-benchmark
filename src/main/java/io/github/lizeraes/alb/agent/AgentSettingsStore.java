@@ -15,11 +15,15 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AgentSettingsStore {
 
     private final Path file;
+    private final Path legacyFile;
+    private final Path rollbackFile;
     private final JsonMapper jsonMapper;
     private final ConcurrentHashMap<String, Map<String, String>> settings = new ConcurrentHashMap<>();
 
     public AgentSettingsStore(AlbProperties properties, JsonMapper jsonMapper) {
-        this.file = properties.getDataDir().resolve("agent-settings.json");
+        this.file = properties.getPrivateDir().resolve("agent-settings.json");
+        this.legacyFile = properties.getDataDir().resolve("agent-settings.json");
+        this.rollbackFile = properties.getPrivateDir().resolve("legacy-data/agent-settings.json");
         this.jsonMapper = jsonMapper;
         load();
     }
@@ -44,11 +48,15 @@ public class AgentSettingsStore {
 
     private synchronized void load() {
         settings.clear();
-        if (!Files.isRegularFile(file)) {
+        Path source = Files.isRegularFile(file) ? file : legacyFile;
+        if (!Files.isRegularFile(source)) {
+            source = rollbackFile;
+        }
+        if (!Files.isRegularFile(source)) {
             return;
         }
         try {
-            JsonNode root = jsonMapper.readTree(Files.readString(file));
+            JsonNode root = jsonMapper.readTree(Files.readString(source));
             if (root == null || !root.isObject()) {
                 return;
             }

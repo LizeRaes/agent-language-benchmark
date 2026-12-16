@@ -44,8 +44,8 @@ public class CommandRunner {
         }
         closeQuietly(process.getOutputStream());
         Instant started = Instant.now();
-        Thread stdoutThread = startPump(process.getInputStream(), request.stdoutFile(), request.stdoutLineConsumer(), true);
-        Thread stderrThread = startPump(process.getErrorStream(), request.stderrFile(), null, true);
+        Thread stdoutThread = startPump(process.getInputStream(), request.stdoutFile(), request.stdoutLineConsumer());
+        Thread stderrThread = startPump(process.getErrorStream(), request.stderrFile(), null);
         try {
             WaitOutcome outcome = waitFor(process, request.timeout(), cancellation);
             if (outcome != WaitOutcome.FINISHED) {
@@ -120,13 +120,14 @@ public class CommandRunner {
         }
     }
 
-    private Thread startPump(InputStream stream, Path file, java.util.function.Consumer<String> lineConsumer, boolean redact) {
+    private Thread startPump(InputStream stream, Path file, java.util.function.Consumer<String> lineConsumer) {
         Thread thread = Thread.ofVirtual().start(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
                  var writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
+                SecretRedactor.Stream redactor = new SecretRedactor.Stream();
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    String output = redact ? SecretRedactor.redact(line) : line;
+                    String output = redactor.redactLine(line);
                     writer.write(output);
                     writer.newLine();
                     writer.flush();

@@ -70,6 +70,18 @@ public class WorkspaceService {
         return false;
     }
 
+    public Path existing(String runId, String phase) {
+        Path local = properties.workspacesDir().resolve(runId).resolve(phase);
+        if (Files.isDirectory(local)) {
+            return local;
+        }
+        Path restored = properties.getPrivateDir().resolve("legacy-data/workspaces").resolve(runId).resolve(phase);
+        if (Files.isDirectory(restored)) {
+            return restored;
+        }
+        return properties.getDataDir().resolve("workspaces").resolve(runId).resolve(phase);
+    }
+
     private boolean isHiddenPath(Path relative) {
         String text = relative.toString().replace('\\', '/');
         return text.equals("hidden") || text.startsWith("hidden/") || text.contains("/hidden/");

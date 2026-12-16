@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { batchTitle, comparisonTitle, formatUsd, getJson, postJson, type ExperimentRow } from "../api";
+import { Link, useSearchParams } from "react-router-dom";
+import ExperimentContext from "../components/ExperimentContext";
+import { batchTitle, comparisonTitle, formatUsd, getJson, postJson, runLabel, statusLabel, type ExperimentRow } from "../api";
 
 export default function BatchesPage() {
+  const [search, setSearch] = useSearchParams();
+  const batchId = search.get("batchId");
+  const [detail, setDetail] = useState<ExperimentRow | null>(null);
   const [batches, setBatches] = useState<ExperimentRow[]>([]);
   const [comparisons, setComparisons] = useState<ExperimentRow[]>([]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -25,6 +29,16 @@ export default function BatchesPage() {
   useEffect(() => {
     refresh().catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
+
+  useEffect(() => {
+    setDetail(null);
+    if (!batchId) return;
+    let active = true;
+    getJson<ExperimentRow>("/api/experiments/" + encodeURIComponent(batchId))
+      .then((batch) => { if (active) setDetail(batch); })
+      .catch((failure) => { if (active) setError(String(failure)); });
+    return () => { active = false; };
+  }, [batchId]);
 
   const ids = Object.keys(selected).filter((id) => selected[id]);
   const noneSelected = ids.length === 0;
@@ -106,6 +120,20 @@ export default function BatchesPage() {
         A batch is one launch. Add a whole batch to a comparison — runs already in that comparison stay there once.
       </p>
       {error && <div className="notice">{error}</div>}
+      {detail && <section className="card">
+        <h2>{batchTitle(detail)}</h2>
+        <p>{detail.planned_attempts} new attempts · {detail.reusedRuns?.length || 0} reused runs</p>
+        {detail.researchQuestion && <p><strong>Research question</strong> {detail.researchQuestion}</p>}
+        {detail.hypothesis && <p><strong>Hypothesis</strong> {detail.hypothesis}</p>}
+        {detail.context && <ExperimentContext context={detail.context} provenance={detail.provenanceVariation} />}
+        {!!detail.reusedRuns?.length && <details>
+          <summary>Reused runs</summary>
+          <ul>{detail.reusedRuns.map((run) => (
+            <li key={run.id}><Link to={"/runs/" + run.id}>{runLabel(run)}</Link> · {run.task_id} · {statusLabel(run.status)}</li>
+          ))}</ul>
+        </details>}
+        <button type="button" className="text-btn" onClick={() => setSearch({})}>Close details</button>
+      </section>}
       <div className="card picker-bar">
         <div className="picker-actions">
           <button
@@ -203,8 +231,8 @@ export default function BatchesPage() {
               <tr key={batch.id}>
                 <td><input type="checkbox" checked={!!selected[batch.id]} onChange={() => toggle(batch.id)} /></td>
                 <td>
-                  <Link to={`/live?batchId=${batch.id}`}>{batchTitle(batch)}</Link>
-                  <div className="split">{formatDate(batch.created_at)} · live monitor · <Link to={`/performance?batchId=${batch.id}`}>performance</Link></div>
+                  <Link to={"/batches?batchId=" + batch.id}>{batchTitle(batch)}</Link>
+                  <div className="split">{formatDate(batch.created_at)} · <Link to={"/live?batchId=" + batch.id}>live monitor</Link> · <Link to={`/performance?batchId=${batch.id}`}>performance</Link></div>
                 </td>
                 <td>
                   <span className={`badge ${badge(batch.status)}`}>{batchStatus(batch.status)}</span>

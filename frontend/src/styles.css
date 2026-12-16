@@ -1413,3 +1413,7 @@ select.color-scope { border: 0; background: transparent; color: var(--muted); pa
 .metric-chip strong { font-size: 15px; }
 .metric-chip small { color: var(--muted); font-size: 11px; }
 
+
+.parameter-select { margin-block: 0.65rem; }
+.parameter-select .task-picker-body { max-height: 20rem; overflow: auto; }
+.launch-section > .choice-row { margin-block: 0.5rem; }

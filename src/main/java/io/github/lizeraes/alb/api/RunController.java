@@ -2,6 +2,9 @@ package io.github.lizeraes.alb.api;
 
 import io.github.lizeraes.alb.api.dto.RunGroupRequest;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
+import io.github.lizeraes.alb.artifact.ArtifactStore;
+import io.github.lizeraes.alb.security.SecretRedactor;
+import java.nio.charset.StandardCharsets;
 import io.github.lizeraes.alb.experiment.ExperimentLabel;
 import io.github.lizeraes.alb.experiment.ExperimentService;
 import io.github.lizeraes.alb.experiment.LiveProgressService;
@@ -19,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,23 +39,29 @@ public class RunController {
     private final RunOrchestrator orchestrator;
     private final LiveProgressService live;
     private final TaskCatalog catalog;
+    private final ArtifactStore artifacts;
     private final ExperimentService experiments;
     private final TokenTelemetryReprocessor tokenReprocessor;
+    private final JsonMapper jsonMapper;
 
     public RunController(
             RunRepository repository,
             RunOrchestrator orchestrator,
             LiveProgressService live,
             TaskCatalog catalog,
+            ArtifactStore artifacts,
             ExperimentService experiments,
-            TokenTelemetryReprocessor tokenReprocessor
+            TokenTelemetryReprocessor tokenReprocessor,
+            JsonMapper jsonMapper
     ) {
         this.repository = repository;
         this.orchestrator = orchestrator;
         this.live = live;
         this.catalog = catalog;
+        this.artifacts = artifacts;
         this.experiments = experiments;
         this.tokenReprocessor = tokenReprocessor;
+        this.jsonMapper = jsonMapper;
     }
 
     @GetMapping
@@ -86,11 +96,14 @@ public class RunController {
             row.put("readable", readable);
             timeline.add(row);
         }
+        Map<String, Object> configuration = RunViews.configuration(run, jsonMapper);
+        body.put("inputParameters", RunViews.inputParameters(configuration));
+        body.put("executionProvenance", RunViews.provenance(run, configuration, jsonMapper));
         body.put("metrics", repository.metricsFor(id));
         body.put("events", events);
         body.put("timeline", timeline);
         body.put("finalMessage", live.extractFinalMessage(payloads));
-        body.put("artifacts", repository.artifactsFor(id));
+        body.put("artifacts", RunViews.artifacts(repository.artifactsFor(id)));
         body.put("live", live.snapshot(id, run));
         return body;
     }
@@ -145,7 +158,7 @@ public class RunController {
                 .filter(row -> kind.equals(String.valueOf(row.get("kind"))))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Unknown artifact"));
-        Path path = Path.of(String.valueOf(match.get("path")));
+        Path path = artifacts.storedPath(id, String.valueOf(match.get("path")));
         if (!Files.isRegularFile(path)) {
             throw new IllegalArgumentException("Artifact file is missing");
         }
@@ -153,7 +166,7 @@ public class RunController {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + path.getFileName() + "\"")
                 .contentType(MediaType.parseMediaType(media))
-                .body(Files.readAllBytes(path));
+                .body(SecretRedactor.redact(Files.readString(path)).getBytes(StandardCharsets.UTF_8));
     }
 
     private Map<String, Object> decorate(Map<String, Object> run) {

@@ -363,7 +363,7 @@ public abstract class AbstractCliAdapter implements AgentAdapter {
         }
         return new AgentExecutionResult(
                 result,
-                redactCommand(command),
+                SecretRedactor.redactArguments(command),
                 metrics,
                 accumulator.modelRequests,
                 accumulator.turns,
@@ -421,25 +421,6 @@ public abstract class AbstractCliAdapter implements AgentAdapter {
         }
         metrics.add(MetricValue.unavailable("tokens.cache_read",
                 "This CLI event stream did not report cache-read tokens."));
-    }
-
-    private List<String> redactCommand(List<String> command) {
-        List<String> redacted = new ArrayList<>();
-        boolean hideNext = false;
-        for (String part : command) {
-            if (hideNext) {
-                redacted.add("***");
-                hideNext = false;
-                continue;
-            }
-            if (part.equals("--api-key") || part.equals("--anthropic-api-key")) {
-                redacted.add(part);
-                hideNext = true;
-                continue;
-            }
-            redacted.add(SecretRedactor.redact(part));
-        }
-        return redacted;
     }
 
     protected static final class EventAccumulator {

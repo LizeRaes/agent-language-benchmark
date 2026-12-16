@@ -1,3 +1,4 @@
+import type { ContextSummary, ContextValue } from "./components/ExperimentContext";
 export async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(path);
   if (!response.ok) {
@@ -214,6 +215,11 @@ export type ExperimentRow = {
   unpricedRuns?: number;
   costNote?: string;
   runs?: RunRow[];
+  reusedRuns?: RunRow[];
+  context?: ContextSummary;
+  provenanceVariation?: ContextValue[];
+  researchQuestion?: string;
+  hypothesis?: string;
 };
 
 export function formatUsd(value?: number | null): string {

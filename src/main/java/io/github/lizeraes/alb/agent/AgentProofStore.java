@@ -29,7 +29,7 @@ public class AgentProofStore {
     private final Set<String> extraSuccessfulRuns = ConcurrentHashMap.newKeySet();
 
     public AgentProofStore(AlbProperties properties, JsonMapper jsonMapper, RunRepository runs) {
-        this(properties.getDataDir().resolve("agent-proofs.json"), jsonMapper, runs);
+        this(properties.getPrivateDir().resolve("agent-proofs.json"), jsonMapper, runs);
     }
 
     private AgentProofStore(Path file, JsonMapper jsonMapper, RunRepository runs) {

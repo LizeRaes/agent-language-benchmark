@@ -31,6 +31,7 @@ import io.github.lizeraes.alb.security.SecretRedactor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
@@ -99,10 +100,30 @@ public class RunOrchestrator {
         this.performanceMeasure = performanceMeasure;
     }
 
-    public String createQueuedRun(String experimentId, PlannedAttempt attempt, Duration timeout) {
+    public Map<String, String> snapshotSettings(io.github.lizeraes.alb.domain.AgentId agent) {
+        AgentAdapter adapter = agents.require(agent);
+        Map<String, String> settings = new LinkedHashMap<>(adapter.defaultSettings());
+        settings.putAll(agentSettings.get(agent.id()));
+        Map<String, String> snapshot = new LinkedHashMap<>();
+        for (var parameter : adapter.parameters()) {
+            String value = settings.get(parameter.id());
+            if (value != null) {
+                if (SecretRedactor.credentialName(parameter.id()) || !value.equals(SecretRedactor.redact(value))) {
+                    throw new IllegalArgumentException("Remove credentials or personal information from agent setting " + parameter.id()
+                            + " and use the CLI's authentication configuration");
+                }
+                snapshot.put(parameter.id(), value);
+            }
+        }
+        return Map.copyOf(snapshot);
+    }
+
+    public String createQueuedRun(String experimentId, PlannedAttempt attempt, Duration timeout,
+                                  Map<String, String> settings, Map<String, Object> observedEnvironment) {
         String runId = UUID.randomUUID().toString();
         TaskDefinition task = catalog.require(attempt.taskId());
         Map<String, Object> config = new LinkedHashMap<>();
+        config.put("schemaVersion", 2);
         config.put("taskId", task.id());
         config.put("taskFamily", task.family());
         config.put("taskVersion", task.version());
@@ -110,9 +131,18 @@ public class RunOrchestrator {
         config.put("category", task.category().id());
         config.put("language", attempt.language().id());
         config.put("skillId", attempt.skillId());
+        config.put("skillState", attempt.skillId() == null ? "disabled" : "recorded");
+        config.put("agentSettings", settings);
+        config.put("taskFingerprint", RunInputFingerprint.of(task.directory()));
+        var skill = skillFor(attempt);
+        if (skill != null) {
+            config.put("skillFingerprint", RunInputFingerprint.of(skill.source()));
+        }
         config.put("skillName", attempt.skillName());
         config.put("agent", attempt.agent().id());
-        config.put("model", attempt.model());
+        var requestedModel = attempt.model().isBlank() ? settings.getOrDefault("model", "") : attempt.model();
+        config.put("model", requestedModel);
+        config.put("modelState", requestedModel.isBlank() ? "agent_default" : "recorded");
         config.put("toolingProfile", attempt.toolingProfile().id());
         config.put("attemptNumber", attempt.attemptNumber());
         config.put("agentOptimized", attempt.agentOptimized());
@@ -121,6 +151,11 @@ public class RunOrchestrator {
                 : PerformanceSettings.OUT_OF_THE_BOX);
         config.put("timeout", timeout.toString());
         config.put("benchmarkVersion", properties.getVersion());
+        config.put("frameworkRevision", observedEnvironment.get("frameworkRevision"));
+        PerformanceSettings performance = performanceSettings(experimentId);
+        config.put("performance", performance);
+        String prompt = SecretRedactor.redact(composePrompt(task, attempt, performance));
+        config.put("promptFingerprint", RunInputFingerprint.text(prompt));
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("id", runId);
         fields.put("experiment_id", experimentId);
@@ -132,7 +167,7 @@ public class RunOrchestrator {
         fields.put("skill_id", blankToNull(attempt.skillId()));
         fields.put("skill_name", blankToNull(attempt.skillName()));
         fields.put("agent", attempt.agent().id());
-        fields.put("model", blankToNull(attempt.model()));
+        fields.put("model", blankToNull(requestedModel));
         fields.put("tooling_profile", attempt.toolingProfile().id());
         fields.put("attempt_number", attempt.attemptNumber());
         fields.put("run_number", repository.nextRunNumber());
@@ -140,8 +175,8 @@ public class RunOrchestrator {
         fields.put("status", RunStatus.QUEUED.id());
         fields.put("created_at", Instant.now().toString());
         fields.put("config_json", jsonMapper.writeValueAsString(config));
-        fields.put("environment_json", jsonMapper.writeValueAsString(environment.capture()));
-        fields.put("prompt_text", SecretRedactor.redact(composePrompt(task, attempt, performanceSettings(experimentId))));
+        fields.put("environment_json", jsonMapper.writeValueAsString(observedEnvironment));
+        fields.put("prompt_text", prompt);
         fields.put("workspace_path", null);
         repository.insertRun(fields);
         live.start(runId, RunStatus.QUEUED.id());
@@ -174,6 +209,7 @@ public class RunOrchestrator {
                 blankToNull(stringOrNull(run.get("skill_name")))
         );
         TaskDefinition task = catalog.require(attempt.taskId());
+        JsonNode config = jsonMapper.readTree(String.valueOf(run.get("config_json")));
         List<MetricValue> metrics = new ArrayList<>();
         Path agentWorkspace = null;
         try {
@@ -188,14 +224,19 @@ public class RunOrchestrator {
             live.start(runId, RunStatus.PREPARING.id());
             live.setStatus(runId, RunStatus.PREPARING.id(), "Setting up a fresh workspace");
             update(runId, Map.of("status", RunStatus.PREPARING.id()));
-            agentWorkspace = workspaces.createAgentWorkspace(runId, task, attempt.language(), skillFor(attempt));
+            var skill = skillFor(attempt);
+            RunInputFingerprint.verify(config.path("taskFingerprint").asString(""), task.directory());
+            if (skill != null) {
+                RunInputFingerprint.verify(config.path("skillFingerprint").asString(""), skill.source());
+            }
+            agentWorkspace = workspaces.createAgentWorkspace(runId, task, attempt.language(), skill);
             if (workspaces.workspaceContainsHiddenTests(agentWorkspace, task, attempt.language())) {
                 throw new IllegalStateException("Hidden tests leaked into the agent workspace");
             }
-            update(runId, Map.of("workspace_path", agentWorkspace.toString()));
+            update(runId, Map.of("workspace_path", "workspaces/" + runId + "/agent"));
             storeText(runId, "prompt", "prompt.md", String.valueOf(run.get("prompt_text")));
             storeText(runId, "config", "config.json", String.valueOf(run.get("config_json")));
-            storeText(runId, "environment", "environment.json", String.valueOf(run.get("environment_json")));
+
 
             if (cancellation.isTimedOut()) {
                 skip(runId, "Batch time budget expired before this run started");
@@ -206,6 +247,14 @@ public class RunOrchestrator {
                 return;
             }
             AgentAdapter adapter = agents.require(attempt.agent());
+            var agentStatus = adapter.probe();
+            Map<String, Object> actualEnvironment = new LinkedHashMap<>(environment.capture());
+            actualEnvironment.put("agentCliVersion", SecretRedactor.redact(agentStatus.version()));
+            actualEnvironment.put("authenticationOptions", SecretRedactor.redact(agentStatus.authMechanism()));
+            actualEnvironment.put("environmentFingerprint", RunInputFingerprint.text(jsonMapper.writeValueAsString(actualEnvironment)));
+            String environmentJson = jsonMapper.writeValueAsString(actualEnvironment);
+            update(runId, Map.of("environment_json", environmentJson));
+            storeText(runId, "environment", "environment.json", environmentJson);
             Path stdout = artifacts.resolve(runId, "agent-stdout.log");
             Path stderr = artifacts.resolve(runId, "agent-stderr.log");
             Path events = artifacts.resolve(runId, "agent-events.jsonl");
@@ -228,8 +277,18 @@ public class RunOrchestrator {
             });
             AgentExecutionResult agentResult;
             try {
-                Map<String, String> settings = new LinkedHashMap<>(adapter.defaultSettings());
-                settings.putAll(agentSettings.get(adapter.id().id()));
+                Map<String, String> settings = new LinkedHashMap<>();
+                JsonNode snapshot = config.get("agentSettings");
+                if (snapshot != null && snapshot.isObject()) {
+                    snapshot.propertyNames().forEach(key -> settings.put(key, snapshot.path(key).asString("")));
+                } else {
+                    // Historic queued runs did not record their settings. Record the settings actually used.
+                    settings.putAll(snapshotSettings(attempt.agent()));
+                    actualEnvironment.put("legacyRecoverySettings", settings);
+                    String recoveryEnvironment = jsonMapper.writeValueAsString(actualEnvironment);
+                    update(runId, Map.of("environment_json", recoveryEnvironment));
+                    storeText(runId, "environment", "environment.json", recoveryEnvironment);
+                }
                 String requestedModel = attempt.model();
                 if (requestedModel == null || requestedModel.isBlank()) {
                     requestedModel = settings.getOrDefault("model", "");
@@ -300,7 +359,7 @@ public class RunOrchestrator {
             live.setStatus(runId, RunStatus.EVALUATING.id(), "Running hidden tests");
             update(runId, Map.of("status", RunStatus.EVALUATING.id(), "agent_exit_code", agentResult.command().exitCode()));
             Path evalWorkspace = workspaces.createEvalWorkspace(runId, agentWorkspace, task, attempt.language());
-            update(runId, Map.of("eval_workspace_path", evalWorkspace.toString()));
+            update(runId, Map.of("eval_workspace_path", "workspaces/" + runId + "/eval"));
             Path testOut = artifacts.resolve(runId, "acceptance-stdout.log");
             Path testErr = artifacts.resolve(runId, "acceptance-stderr.log");
             AcceptanceEvaluator.EvaluationResult evaluation = evaluator.evaluate(
@@ -363,7 +422,7 @@ public class RunOrchestrator {
 
     public void reevaluate(String runId) throws Exception {
         Map<String, Object> run = repository.findRun(runId).orElseThrow();
-        Path workspace = Path.of(String.valueOf(run.get("workspace_path")));
+        Path workspace = workspaces.existing(runId, "agent");
         if (!Files.isDirectory(workspace)) {
             throw new IllegalStateException("Original workspace is missing");
         }
@@ -482,7 +541,7 @@ public class RunOrchestrator {
     }
 
     private void persist(String runId, String kind, ArtifactStore.StoredArtifact stored) {
-        repository.upsertArtifact(runId, kind, stored.path().toString(), stored.mediaType(), stored.bytes(), stored.sha256());
+        repository.upsertArtifact(runId, kind, artifacts.reference(stored.path()), stored.mediaType(), stored.bytes(), stored.sha256());
     }
 
     private String composePrompt(TaskDefinition task, PlannedAttempt attempt, PerformanceSettings performance) {
