@@ -42,6 +42,11 @@ public class SkillController {
         return skills.describe(git.refresh(LanguageId.fromId(language), id), true);
     }
 
+    @PostMapping("/git/{language}/{id}/test")
+    public Map<String, String> test(@PathVariable String language, @PathVariable String id) {
+        return Map.of("commit", git.testFetch(LanguageId.fromId(language), id));
+    }
+
     @GetMapping
     public Map<String, Object> list() {
         return skills.snapshot();

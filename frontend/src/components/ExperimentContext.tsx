@@ -19,8 +19,8 @@ export default function ExperimentContext({ context, provenance = [] }: {
   return (
     <div>
       <div className="experiment-context-columns">
-        <ContextList title="Fixed parameters" entries={context.fixed} />
-        <ContextList title="Varying parameters" entries={context.varying} />
+        <ContextList title="Fixed parameters" entries={context.fixed} chips compact />
+        <ContextList title="Varying parameters" entries={context.varying} chips />
       </div>
       {context.incomplete.length > 0 && (
         <p className="hint">Incomplete recorded context · {context.incomplete.join(", ")}</p>
@@ -35,19 +35,21 @@ export default function ExperimentContext({ context, provenance = [] }: {
   );
 }
 
-function ContextList({ title, entries }: { title?: string; entries: ContextValue[] }) {
+function ContextList({ title, entries, chips, compact }: {
+  title?: string; entries: ContextValue[]; chips?: boolean; compact?: boolean;
+}) {
   return (
     <div>
       {title && <h3>{title}</h3>}
       {entries.length === 0 ? <p className="hint">None</p> : (
-        <dl>
+        <dl className={compact ? "fixed-context-list" : undefined}>
           {entries.map((entry) => (
             <div key={entry.label}>
               <dt>{entry.label}</dt>
               <dd>
-                {entry.values.length > 1
+                {entry.values.length === 0 ? "Unknown" : chips || entry.values.length > 1
                   ? entry.values.map((value, index) => <ParameterValue key={index} label={valueLabel(value)} />)
-                  : entry.values.length === 1 ? valueLabel(entry.values[0]) : "Unknown"}
+                  : valueLabel(entry.values[0])}
                 {entry.incomplete && entry.values.length > 0 ? " · Some values unknown" : null}
               </dd>
             </div>

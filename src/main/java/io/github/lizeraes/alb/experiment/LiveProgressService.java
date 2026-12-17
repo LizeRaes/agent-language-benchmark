@@ -663,15 +663,18 @@ public class LiveProgressService {
         persist(progress, true);
     }
 
-    public void markAgentFinished(String runId) {
+    public Long markAgentFinished(String runId) {
         LiveProgress progress = live.get(runId);
-        if (progress == null) return;
+        if (progress == null) return null;
+        long activeMillis;
         synchronized (progress) {
-            if (progress.startedAt != null && progress.endedAt == null) {
-                progress.endedAt = Instant.now();
-            }
+            if (progress.startedAt == null) return null;
+            if (progress.endedAt == null) progress.endedAt = Instant.now();
+            Instant activeEnd = progress.pauseStarted == null ? progress.endedAt : progress.pauseStarted;
+            activeMillis = Math.max(0, Duration.between(progress.startedAt, activeEnd).toMillis() - progress.pausedAccumulatedMs);
         }
         persist(progress, true);
+        return activeMillis;
     }
 
     static void applyStatus(LiveProgress progress, String status) {

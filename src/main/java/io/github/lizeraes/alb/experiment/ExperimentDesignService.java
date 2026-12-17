@@ -1,6 +1,5 @@
 package io.github.lizeraes.alb.experiment;
 
-import io.github.lizeraes.alb.catalog.SkillCatalog;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
 import io.github.lizeraes.alb.domain.AgentId;
 import io.github.lizeraes.alb.persistence.RunRepository;
@@ -29,19 +28,17 @@ public class ExperimentDesignService {
     private final ExperimentService experiments;
     private final RunOrchestrator orchestrator;
     private final TaskCatalog tasks;
-    private final SkillCatalog skills;
     private final JsonMapper json;
     private final TransactionTemplate transactions;
 
     public ExperimentDesignService(RunRepository runs, ExperimentPlanner planner, ExperimentService experiments,
-                                   RunOrchestrator orchestrator, TaskCatalog tasks, SkillCatalog skills,
+                                   RunOrchestrator orchestrator, TaskCatalog tasks,
                                    JsonMapper json, PlatformTransactionManager transactions) {
         this.runs = runs;
         this.planner = planner;
         this.experiments = experiments;
         this.orchestrator = orchestrator;
         this.tasks = tasks;
-        this.skills = skills;
         this.json = json;
         this.transactions = new TransactionTemplate(transactions);
     }
@@ -203,8 +200,7 @@ public class ExperimentDesignService {
             if (count != null) {
                 PlannedAttempt source = combo.attempt();
                 for (int repeat = 0; repeat < count; repeat++) {
-                    selected.add(new PlannedAttempt(source.taskId(), source.language(), source.agent(), source.model(),
-                            source.toolingProfile(), repeat + 1, source.agentOptimized(), source.skillId(), source.skillName(), source.mcp()));
+                    selected.add(source.withAttemptNumber(repeat + 1));
                 }
             }
         }
@@ -230,6 +226,7 @@ public class ExperimentDesignService {
         ExperimentPlanner.Plan plan = planner.design(single);
         Map<AgentId, Map<String, String>> snapshots = new LinkedHashMap<>();
         Map<String, String> fingerprints = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> skillInputs = new LinkedHashMap<>();
         List<Combination> combinations = new ArrayList<>();
         for (PlannedAttempt attempt : plan.attempts()) {
             Map<String, String> snapshot = snapshots.computeIfAbsent(attempt.agent(), orchestrator::snapshotSettings);
@@ -250,15 +247,16 @@ public class ExperimentDesignService {
             configuration.put("skillId", attempt.skillId());
             configuration.put("skillState", attempt.skillId() == null ? "disabled" : "recorded");
             if (attempt.skillId() != null) {
-                var skill = skills.require(attempt.language(), attempt.skillId());
-                configuration.put("skillFingerprint", fingerprints.computeIfAbsent(
-                        "skill:" + attempt.language().id() + ":" + attempt.skillId(), key -> RunInputFingerprint.of(skill.source())));
-                configuration.putAll(skill.provenance());
+                configuration.putAll(skillInputs.computeIfAbsent(attempt.language().id() + ":" + attempt.skillId(), key -> {
+                    var evidence = new LinkedHashMap<>(orchestrator.skillEvidence(attempt));
+                    evidence.remove("skillInvocationName");
+                    return evidence;
+                }));
             }
             configuration.put("toolingProfile", attempt.toolingProfile().id());
-            if (attempt.mcp() != null) {
-                configuration.put("mcp", attempt.mcp().name());
-                configuration.put("mcpFingerprint", RunInputFingerprint.text(json.writeValueAsString(attempt.mcp())));
+            if (!attempt.mcpServers().isEmpty()) {
+                configuration.put("mcp", attempt.mcpName());
+                configuration.put("mcpFingerprint", orchestrator.mcpFingerprint(attempt));
             }
             configuration.put("promptFingerprint", orchestrator.promptFingerprint(task, attempt, request.performance()));
             configuration.put("agentOptimized", attempt.agentOptimized());
@@ -311,6 +309,10 @@ public class ExperimentDesignService {
         boolean uncertain = false;
         for (var entry : expected.entrySet()) {
             String key = entry.getKey();
+            if ("timeout".equals(key) && entry.getValue() == null) {
+                // A plan without an override uses the effective timeout recorded at launch.
+                continue;
+            }
             if ("skillId".equals(key) && "unknown".equals(observed.get("skillState"))) {
                 uncertain = true;
                 continue;
@@ -343,7 +345,7 @@ public class ExperimentDesignService {
         return new ExperimentRequest(request.taskIds(), request.languages(), request.agents(),
                 request.models(), request.toolingProfiles(), 1, request.concurrency(), request.timeout(), request.costBudgetUsd(),
                 false, name, request.performance(), request.batchTimeout(), request.languageSkills(), request.agentModels(),
-                List.of(), null, null, false, request.languageMcp());
+                List.of(), null, null, false, request.languageMcp(), request.factorialSkills(), request.factorialMcp());
     }
 
     static boolean hasSelections(ExperimentRequest request) {

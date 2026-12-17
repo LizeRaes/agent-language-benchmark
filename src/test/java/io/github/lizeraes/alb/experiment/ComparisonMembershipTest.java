@@ -156,6 +156,11 @@ class ComparisonMembershipTest {
         assertEquals(ExperimentDesignService.Match.UNVERIFIED, ExperimentDesignService.match(selected, historical));
         historical.put("skillFingerprint", "old");
         assertEquals(ExperimentDesignService.Match.DIFFERENT, ExperimentDesignService.match(selected, historical));
+        var planWithDefaultTimeout = new LinkedHashMap<>(selected);
+        planWithDefaultTimeout.put("timeout", null);
+        var completed = new LinkedHashMap<>(selected);
+        completed.put("timeout", "PT2M");
+        assertEquals(ExperimentDesignService.Match.EXACT, ExperimentDesignService.match(planWithDefaultTimeout, completed));
     }
 
     @Test

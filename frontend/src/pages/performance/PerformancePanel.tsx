@@ -30,6 +30,7 @@ type PerfSession = {
   settings_json?: string;
   error?: string | null;
   imported?: boolean;
+  settingsKind?: "default" | "custom" | "unknown";
   metrics?: PerfMetric[];
 };
 
@@ -43,6 +44,11 @@ type PerfRun = {
   status?: string;
   success?: number | boolean;
   eligible: boolean;
+  completedMeasurements: number;
+  defaultMeasurements: number;
+  customMeasurements: number;
+  unknownSettingsMeasurements: number;
+  unsuccessfulMeasurements: number;
   skipReason?: string | null;
   run_number?: number;
   batch_number?: number;
@@ -54,6 +60,7 @@ type PerfRun = {
 type Snapshot = {
   runs: PerfRun[];
   eligible: number;
+  maxTargetMeasurements: number;
   observedMetrics: string[];
 };
 
@@ -88,6 +95,7 @@ export function PerformancePanel({
   const [warmupText, setWarmupText] = useState("");
   const [measuredText, setMeasuredText] = useState("");
   const [forksText, setForksText] = useState("3");
+  const [targetText, setTargetText] = useState("3");
   const [workloadSize, setWorkloadSize] = useState(1_000_000);
   const [job, setJob] = useState<Job | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,6 +112,7 @@ export function PerformancePanel({
   useEffect(() => {
     let cancelled = false;
     setError(null);
+    setSnapshot(null);
     getJson<Snapshot>(`/api/performance${query}`)
       .then((next) => {
         if (!cancelled) setSnapshot(next);
@@ -130,10 +139,13 @@ export function PerformancePanel({
         .catch((e) => setError(e instanceof Error ? e.message : String(e)));
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [job?.id, job?.status]);
+  }, [job?.id, job?.status, query]);
 
   const eligible = snapshot?.runs.filter((run) => run.eligible) ?? [];
   const skipped = snapshot?.runs.filter((run) => !run.eligible) ?? [];
+  const target = optionalCount(targetText);
+  const validTarget = target != null && target >= 1 && target <= (snapshot?.maxTargetMeasurements ?? 100);
+  const missing = validTarget ? eligible.reduce((total, run) => total + Math.max(0, target - run.completedMeasurements), 0) : 0;
 
   async function start() {
     setBusy(true);
@@ -141,6 +153,7 @@ export function PerformancePanel({
     try {
       const next = await postJson<Job>("/api/performance", {
         runIds: eligible.map((run) => run.id),
+        targetMeasurements: target,
         performance: {
           enabled: true,
           tracks,
@@ -152,6 +165,7 @@ export function PerformancePanel({
         }
       });
       setJob(next);
+      if (next.status !== "running") await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -177,8 +191,9 @@ export function PerformancePanel({
           {job.status === "running"
             ? `${job.message || "Measuring"} · ${job.done + job.failed}/${job.total}`
             : job.failed
-              ? `Finished with ${job.failed} failure${job.failed === 1 ? "" : "s"} of ${job.total}.`
-              : `Finished ${job.done} run${job.done === 1 ? "" : "s"}. Latest session metrics are on each run.`}
+              ? `Completed ${job.done} of ${job.total} measurements. ${job.failed} failed.`
+              : job.total === 0 ? "The selected runs already meet the target."
+                : `Completed ${job.done} performance measurement${job.done === 1 ? "" : "s"}.`}
         </div>
       )}
 
@@ -235,10 +250,18 @@ export function PerformancePanel({
               </select>
             </label>
           </div>
+          <label className="count-field">
+            Target successful measurements per run
+            <input className="plain-number" inputMode="numeric" value={targetText} disabled={busy || running}
+              onChange={(event) => setTargetText(digits(event.target.value))} />
+          </label>
+          <p className="caption">Successful measurements with any settings count toward the target. Missing measurements use the settings above.</p>
+          {!validTarget && <p className="caption">Enter a target between 1 and {snapshot?.maxTargetMeasurements ?? 100}.</p>}
           <div className="row">
-            <button onClick={() => void start()} disabled={busy || running || eligible.length === 0}>
-              {running ? "Measuring…" : eligible.length === 0 ? "No runs to measure" : eligible.length === 1 ? "Measure this run" : `Measure ${eligible.length} runs`}
+            <button onClick={() => void start()} disabled={busy || running || !validTarget || missing === 0}>
+              {running ? "Measuring…" : `Run ${missing} missing performance measurement${missing === 1 ? "" : "s"}`}
             </button>
+            {!running && validTarget && eligible.length > 0 && missing === 0 && <span className="caption">Target met for all eligible runs.</span>}
             {snapshot?.observedMetrics?.length ? (
               <span className="caption" style={{ margin: 0 }}>
                 Observed so far: {snapshot.observedMetrics.map(shortMetric).join(", ")}
@@ -254,9 +277,10 @@ export function PerformancePanel({
             <h2>
               <Link to={`/runs/${run.id}`}>{runLabel(run)}</Link>
             </h2>
-            <button className="secondary compact" onClick={() => setOpenRun(openRun === run.id ? null : run.id)}>
-              {openRun === run.id ? "Hide sessions" : `${run.sessions.length} session${run.sessions.length === 1 ? "" : "s"}`}
-            </button>
+            {run.sessions.length > 0 && <button className="secondary compact" aria-expanded={openRun === run.id}
+              onClick={() => setOpenRun(openRun === run.id ? null : run.id)}>
+              {openRun === run.id ? "Hide measurement history" : "Measurement history"}
+            </button>}
           </div>
           <div className="row" style={{ gap: 8, marginBottom: 10 }}>
             <TaskChip id={String(run.taskId || "")} />
@@ -264,11 +288,16 @@ export function PerformancePanel({
             <AgentChip id={String(run.agent || "")} />
             {!run.eligible ? <span className="badge warn">{run.skipReason}</span> : null}
           </div>
-          {run.lastSession ? <SessionMetrics session={run.lastSession} latest /> : <p className="caption">No performance session yet.</p>}
-          {openRun === run.id && run.sessions.length > 1 && (
+          <p className="caption">
+            <strong>{run.defaultMeasurements} default · {run.customMeasurements} non-default</strong>
+            {run.unknownSettingsMeasurements > 0 && ` · ${run.unknownSettingsMeasurements} with unrecorded settings`}
+            {run.unsuccessfulMeasurements > 0 && ` · ${run.unsuccessfulMeasurements} failed or interrupted`}
+            {run.eligible && validTarget && ` · ${Math.max(0, target - run.completedMeasurements)} missing`}
+          </p>
+          {openRun === run.id && (
             <div className="session-list">
-              {run.sessions.slice(1).map((session) => (
-                <SessionMetrics key={session.id} session={session} />
+              {run.sessions.map((session, index) => (
+                <SessionMetrics key={session.id} session={session} latest={index === 0} />
               ))}
             </div>
           )}
@@ -336,14 +365,14 @@ function SessionMetrics({ session, latest }: { session: PerfSession; latest?: bo
     <div className={`session-block ${latest ? "latest" : ""}`}>
       <p className="caption" style={{ marginTop: 0 }}>
         {latest ? "Latest · " : ""}
-        {session.imported ? "Imported launch log · " : ""}
+        {session.settingsKind === "default" ? "Default settings · " : session.settingsKind === "custom" ? "Non-default settings · " : "Settings unrecorded · "}
         {session.tracks?.replaceAll("_", " ") || "out of the box"}
         {session.created_at ? ` · ${new Date(session.created_at).toLocaleString()}` : ""}
         {session.status !== "succeeded" ? ` · ${session.status}` : ""}
         {session.error ? ` · ${session.error}` : ""}
       </p>
       {metrics.length === 0 ? (
-        <p className="caption">This session stored no numeric fields.</p>
+        <p className="caption">No numeric measurements were stored.</p>
       ) : (
         <div className="metric-chips">
           {metrics.map((metric) => (

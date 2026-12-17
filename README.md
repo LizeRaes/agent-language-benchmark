@@ -29,37 +29,55 @@ Open [http://localhost:8085](http://localhost:8085).
 
 ### 3. Live-test agents
 
-Open **Agents**. For each agent you want to use, click **Live test**. Ignore a Gemini trusted-folder remark for now.
+Open **Agents** and click **Live test** for each agent you want to benchmark.
 
 ![Agents live test succeeding for Codex CLI](docs/walkthrough/03-agents-live-test.png)
 
-### 4. Launch a batch
+## Walkthrough
 
-Open **Launch batch**. Pick tasks, languages, agents, and other settings, then review the fixed and varying parameters and launch the new runs.
+### 1. Launch runs
 
-![Launch batch with agents, run counts, and Launch 18 runs](docs/walkthrough/launchbatch.png)
+**Launch batch** starts a fresh batch. Choose the tasks, languages, agents, and interventions you want to test. Set repetitions per combination, review the fixed and varying parameters, and click **Launch … runs**.
 
-### 5. Watch it run
+![Launch batch with task, language, skill, MCP, and agent selections](docs/walkthrough/launch_batsch_1_of_2.png)
 
-Open **Live monitor**. That is the live view of the batch: stream, tokens, and code health as each run proceeds.
+![Launch batch execution controls, experimental context, and launch button](docs/walkthrough/launch_batch_2_of_2.png)
 
-![Live monitor for a running batch with per-run stream, tokens, and status](docs/walkthrough/livemonitor.png)
+**Design comparison** starts from the comparison you want to make. Give it a title, choose the parameter combinations under **Coverage plan**, and set **Minimum desired runs per parameter combination**. Review the existing runs under **Matching runs**. Selected matches can be reused in the comparison. Click **Launch missing runs** to queue the selected shortfall and link the new batch to the comparison in one step.
 
-### 6. Build a comparison
+![Design comparison with matching runs and the Launch missing runs button](docs/walkthrough/design_comparison_launch_missing_runs.png)
 
-When runs have finished, open **Batches** or **Runs**. Select a batch or some runs, then **Add to new comparison** or **Add to existing**. Open that comparison under **Comparisons**.
+### 2. Watch runs in Live monitor
 
-![Batches page adding a finished batch to a new comparison](docs/walkthrough/batchselect.png)
+Open **Live monitor** to see queued and running attempts, agent time, tokens, code changes, and the CLI stream. After launching from **Design comparison**, use **Open batch** to jump to the new batch's live view.
 
-Use **Overview** for the agent × language heatmap (time, cost, lines changed, tokens, performance, ...). Use **Explore** for charts. Filters at the top change which runs count.
+![Live monitor showing batch progress and per-run activity](docs/walkthrough/live_monitor.png)
 
-![Comparison heatmap of agent × language development time](docs/walkthrough/comparisons.png)
+### 3. Measure performance (optional)
 
-### 7. Measure generated-code performance
+Open **Performance** and choose a batch, comparison, or run ID. You can also use **Measure performance** from **Batches**, **Runs**, or a run's detail page, or open the **Performance** tab inside a comparison. Set a target for successful measurements per run and click **Run … missing performance measurements**. Eligible runs need a stored workspace and a performance harness for their task and language.
 
-Launching a batch does not time the generated code. After runs exist, open **Performance** (sidebar), or the **Performance** tab on a comparison. Pick some batches, runs, or a comparison, set harness parameters, and measure. You can rerun with different settings; each pass is stored on the run.
+Performance measurement reuses the generated solution and its existing correctness results. The dashboard counts earlier successful measurements, including ones with non-default settings, and queues only the shortfall for each run. Each measurement includes the forks and tracks selected in the harness settings. Failed or interrupted attempts appear in **Measurement history** and leave the target outstanding.
 
-Then go back to the comparison heatmap and pick a runtime metric (wall time, RSS, p95, …).
+![Performance harness settings and selected runs ready to measure](docs/walkthrough/performance.png)
+
+### 4. Inspect comparison results
+
+Open **Comparisons** and select a comparison. From **Design comparison**, **View results** opens the same page. For a standalone batch, [add the batch or its runs to a comparison](#5-add-batches-or-runs-to-a-comparison) first. Use **Overview** for configuration counts, suggested matches, and exploratory charts based on the inputs that vary. Select a runtime metric after performance measurements are available. **Explore**, **Dataset**, and **Runs** have the detailed views. See [Comparison statistics](docs/COMPARISON_STATISTICS.md) for calculation and sample-count details.
+
+<!-- Replace docs/walkthrough/comparisons.png with the new Overview before embedding it here. -->
+
+### 5. Add batches or runs to a comparison
+
+In **Batches** or **Runs**, select the items and choose **Add to new comparison** or **Add to existing**. You can also use **Add runs or batches** from **Design comparison**. Each run keeps its original batch, and adding the same run again keeps one entry in that comparison.
+
+![Batches page with a batch selected for adding to a comparison](docs/walkthrough/batchselect.png)
+
+### 6. Inspect an individual run
+
+Open a run from **Runs**, **Live monitor**, or a comparison's **Runs** tab. The run page links back to its original batch and shows the selected configuration, tokens, development time, the agent's last message, and the files changed. Use **Show … more lines** to expand a file diff. Open **Activity log** for recorded tool calls. Expand **Prompt, metrics and artifacts** to inspect the prompt, stored output, and **Raw** CLI events.
+
+<!-- Screenshot to add when available: docs/walkthrough/run-detail.png -->
 
 ---
 
@@ -72,7 +90,7 @@ How do programming languages affect the correctness, development cost, token con
 - **Correctness** — build outcome, visible and hidden tests, pass rate, and failure category
 - **Agent development time** — wall-clock time for the coding agent
 - **Token usage** — input, output, cached, and reasoning tokens when a CLI reports them
-- **Monetary cost** — provider-reported cost when available; otherwise an explicitly labeled estimate, or `null` for subscription usage
+- **Monetary cost** — reported usage and [cost and time forecasts](docs/COST_ESTIMATES.md) for launches and live runs
 - **Generated code characteristics** — lines added/removed, files changed
 - **Runtime performance** — latency percentiles, throughput, and memory when a task defines a workload
 - **Reliability across repeated attempts** — independent repetitions with immutable run IDs
@@ -94,15 +112,15 @@ Unavailable metrics are stored as `null` with an explanation. Provider-reported,
 | Python | Implemented | `python3 -m unittest` |
 | TypeScript | Implemented | Node.js test runner with type stripping |
 
-Open **Skills / MCP / Tools**, choose a language, and enter an HTTPS repository URL under **Import from Git**. You can also put `SKILL.md` in `skills/<language>/<skill-id>/` or in the local folder shown on that page. Git imports record the full commit and every selected skill records a content fingerprint. See [Language skills](skills/README.md) for import and refresh options.
+Open **Skills / MCP / Tools**, choose a language, and select **Import from Git** in the **Skill** dropdown to enter an HTTPS repository URL. You can also put `SKILL.md` in `skills/<language>/<skill-id>/` and refresh the list. Git imports record the full commit and every selected skill records a content fingerprint. See [Language skills](skills/README.md) for import and refresh options.
 
-For a trusted local MCP server JAR, use the [MCP setup instructions](mcp/README.md). **Skills / MCP / Tools** also shows the active folders and connection steps. The application stores the selected managed JAR's SHA-256 with the run.
+For a trusted local MCP server JAR, use the [MCP setup instructions](mcp/README.md). The **MCP server** dropdown lists JARs discovered in the project’s `mcp/` directory and saved endpoints. The application stores the selected managed JAR's SHA-256 with the run.
 
 Integrations are **implemented** at the adapter and task-runner level. A given machine still needs the CLI installed and authenticated before that agent can produce a real attempt. Enhanced agent tooling options are **planned**.
 
 ## Prerequisites
 
-- JDK 25 (or another supported JDK 17+)
+- JDK 25 or later for the dashboard
 - Maven 3.9+
 - Node.js 22+ (frontend build and TypeScript tasks)
 - Python 3.10+ (Python tasks)
@@ -172,7 +190,7 @@ Independent attempts never reuse another attempt's generated code. Hidden tests 
 
 ## Example results
 
-No benchmark results are checked into this repository. After your first successful local run, the **Results** page and `data/artifacts/` contain the real attempt. Treat early numbers as exploratory: report the sample size, and do not infer language superiority from a handful of tasks.
+No benchmark results are checked into this repository. After your first successful local run, open it in **Runs** or inspect its stored artifacts in `data/artifacts/`. Treat early numbers as exploratory: report the sample size, and do not infer language superiority from a handful of tasks.
 
 ## Methodology and fairness
 
@@ -192,7 +210,7 @@ See [Architecture](docs/ARCHITECTURE.md) for the current system and the planned 
 
 ## Reuse and share run history
 
-The app upgrades older SQLite databases on startup. In **Design experiment**, create or edit an experiment, then select existing runs and batches or define a matrix under **Parameter coverage**. **Use only finished runs** starts checked. Saving an experiment never queues work. In the coverage view, **Run missing** queues the shortfall across combinations, and **Run more** queues the specified number for one combination. Older runs with incomplete settings appear as unverified. Their original batch, metrics and available artifacts stay linked.
+The app upgrades older SQLite databases on startup. Reuse earlier runs and batches from [Design comparison](#1-launch-runs). Matched runs retain their original batch, metrics, and available artifacts. Runs with incomplete provenance can be flagged in the comparison.
 
 Stop the dashboard before preparing or checking a dataset. From the repository directory, build and check a shareable copy with:
 
@@ -213,6 +231,14 @@ To make the sanitized copy the active local dataset, run `python3 scripts/share_
 - **Languages:** add a language folder and a `LanguageId` plus command runner mapping if the language is new.
 - **Agents:** implement `AgentAdapter` using only documented CLI flags, then register it as a Spring component.
 
+### Adding a performance harness
+
+Each task and language needs its own benchmark entry point to be available in **Performance**. Add the benchmark to that task's language tree and set `languages.<language>.performanceCommand` in its `task.json`. The command runs from the evaluation workspace. For example, [transaction-pipeline](tasks/transaction-pipeline/task.json) has Java, Python, and TypeScript entry points. Use their benchmark output as a template for reporting metrics such as `p95_ms` and `throughput_ops` as JSON lines. **Tasks** lists the configured command for each language. Open **Performance** on a completed run to measure its saved workspace.
+
+### Trying intervention combinations
+
+Launch batch normally tests each selected skill or MCP server separately within its language. Enable **Full factorial skills** or **Full factorial MCP servers** to include the baseline, every individual option, and all subsets of the selected interventions. For A and B, that gives none, A, B, and A+B. With both switches on, the skill and MCP combinations are crossed. Launch preview shows the resulting run count before anything is queued.
+
 ## Limitations
 
 - Small samples are exploratory. Model behavior is nondeterministic.
@@ -230,6 +256,8 @@ To make the sanitized copy the active local dataset, run `python3 scripts/share_
 - Optional recommendations for agent/language selection, labeled as advice rather than proof
 
 ## Contributing
+
+Check published prices daily and available agent models at least weekly. See the [maintenance guide](docs/MAINTENANCE.md).
 
 Reproducible changes are expected: include task versions, evaluator versions, and the commands used to run experiments. Do not commit secrets, generated workspaces, or fabricated result tables. Open an issue or pull request against [github.com/lizeraes/agent-language-benchmark](https://github.com/lizeraes/agent-language-benchmark).
 

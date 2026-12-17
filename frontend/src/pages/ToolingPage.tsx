@@ -1,6 +1,8 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useSearchParams } from "react-router-dom";
 import { deleteJson, getJson, postJson, putJson } from "../api";
 import type { CatalogSkill, SkillLanguage } from "../components/useBatchCatalog";
+import { modernizationSkillSource, needsModernizationImport } from "../components/skillSources";
 import { type LanguageTooling, type McpServer, type Tool } from "../components/tooling";
 import styles from "./ToolingPage.module.css";
 
@@ -11,8 +13,9 @@ type ConnectionStatus = { url: string; managed: boolean; log?: string };
 const emptyTool: Tool = { name: "", version: "" };
 
 export default function ToolingPage() {
+  const [params, setParams] = useSearchParams();
   const [languages, setLanguages] = useState<SkillLanguage[]>([]);
-  const [selected, setSelected] = useState("java");
+  const selected = languages.some((language) => language.id === params.get("language")) ? params.get("language")! : "java";
   const [stored, setStored] = useState<Record<string, LanguageTooling>>({});
   const [drafts, setDrafts] = useState<Record<string, LanguageTooling>>({});
   const [jarCatalog, setJarCatalog] = useState<JarCatalog>({ directories: [], jars: [] });
@@ -80,13 +83,15 @@ export default function ToolingPage() {
     <div className={styles.tabs} role="group" aria-label="Language">
       {languages.map((item) => <button type="button" key={item.id} aria-pressed={selected === item.id}
         className="secondary" onClick={() => {
-          setSelected(item.id); setError("");
+          setParams({ language: item.id }, { replace: true }); setError("");
         }}>{item.label}{drafts[item.id] ? " •" : ""}</button>)}
     </div>
     {loading && <p className="hint">Loading language settings…</p>}
     {error && <p className="notice bad" role="alert">{error}</p>}
     {language && <>
-      <SkillsPanel key={language.id} language={language} setLanguages={setLanguages} />
+      <SkillsPanel key={language.id} language={language} setLanguages={setLanguages}
+        initialSelection={params.get("skill") === modernizationSkillSource.id && needsModernizationImport(language)
+          ? modernizationSkillSource.id : undefined} />
       <fieldset className={styles.settings}>
         <p className="hint" role="status">{saving === selected ? "Saving changes…" :
           changed ? (value === failed ? "Changes could not be saved." :
@@ -161,7 +166,7 @@ function McpPanel({ language, servers, jarCatalog, usedPorts, changed, update, r
   function edit(next: McpServer) {
     if (index >= 0) {
       update(servers.map((server, position) => position === index ? next : server));
-    } else if (next.transport === "http" && (!next.displayName?.trim() || !endpointReady(next.url))) {
+    } else if (!readyToSave({ ...empty, mcpServers: [next] })) {
       setPreview(next);
     } else {
       update([...servers, next]);
@@ -172,20 +177,24 @@ function McpPanel({ language, servers, jarCatalog, usedPorts, changed, update, r
 
   return <section className={styles.card}>
     <div className={styles.heading}><h2>MCP servers</h2>
-      <button type="button" className="secondary" onClick={refresh}>Refresh JARs</button>
+      <div className={styles.actions}>
+        <button type="button" className="secondary" onClick={refresh}>Refresh JARs</button>
+        <button type="button" className="secondary" onClick={() => select("new")}>Configure new MCP server</button>
+      </div>
     </div>
     <label>MCP server<select aria-label="MCP server" value={selection} onChange={(event) => select(event.target.value)}>
       <option value="">Choose a server</option>
       {servers.map((server, index) => <option key={server.name || index} value={"server:" + index}>
         {server.displayName || (server.name.startsWith("mcp-") ? "New endpoint" : server.name)}
-        {server.jar ? ` (file: ${server.jar})` : server.url ? ` (${server.url})` : ""}
+        {server.jar ? ` (file: ${server.jar} · port ${server.port ?? "unset"})` : server.url ? ` (${server.url})` : ""}
       </option>)}
       {jarCatalog.jars.filter((jar) => !servers.some((server) => server.jar === jar)).map((jar) => <option key={jar} value={"jar:" + jar}>
         {jar.replace(/\.jar$/, "")} (file: {jar})
       </option>)}
       <option value="new">Add an HTTP or HTTPS endpoint…</option>
     </select></label>
-    {!server && <p className="hint">JARs in the project’s <code>mcp/</code> folder appear here. Select a server to configure it.</p>}
+    {index < 0 && <p className="hint">For a local JAR, put it in the project’s <code>mcp/</code> folder and click <strong>Refresh JARs</strong>.
+      For a running endpoint, use Streamable HTTP and enter the server URL.</p>}
     {server && <ServerFields key={server.name} server={server} index={index} language={language} jarCatalog={jarCatalog}
       changed={changed || index < 0} update={edit}
       add={index < 0 && server.transport === "jar" ? () => edit(server) : undefined}
@@ -230,7 +239,7 @@ function ServerFields({ server, index, language, jarCatalog, changed, update, ad
         setNotice("Managed server stopped.");
       } else {
         const result = await postJson<ConnectionStatus>("/api/tooling/mcp/" + language + "/start", { name: server.name });
-        setNotice("MCP connected at " + result.url);
+        setNotice("MCP health check passed at " + result.url);
       }
     } catch (failure) {
       setError(message(failure));
@@ -308,21 +317,17 @@ function ToolFields({ items, update, addLabel }: { items: Tool[]; update: (items
   </div>;
 }
 
-const modernization = {
-  name: "JDK modernization",
-  repository: "https://orahub.oci.oraclecorp.com/poonam_bajaj/jdk-modernization-skill.git",
-  skillPath: ".agents/skills/java-modernize-to-jdk"
-};
-
-function SkillsPanel({ language, setLanguages }: {
-  language: SkillLanguage; setLanguages: Dispatch<SetStateAction<SkillLanguage[]>>;
+function SkillsPanel({ language, setLanguages, initialSelection = "" }: {
+  language: SkillLanguage; setLanguages: Dispatch<SetStateAction<SkillLanguage[]>>; initialSelection?: string;
 }) {
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState(initialSelection);
+  const [newForm, setNewForm] = useState<number>();
   const [working, setWorking] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const skill = language.skills.find((item) => item.id === selection);
-  const preset = selection === "modernization" ? modernization : undefined;
+  const showModernization = needsModernizationImport(language);
+  const preset = showModernization && selection === modernizationSkillSource.id ? modernizationSkillSource : undefined;
 
   function show(next: CatalogSkill) {
     setLanguages((current) => current.map((item) => {
@@ -348,29 +353,38 @@ function SkillsPanel({ language, setLanguages }: {
 
   function select(id: string) {
     setSelection(id);
+    setNewForm(undefined);
     setStatus("");
     setError("");
   }
 
+  function configureNew() {
+    setSelection("");
+    setStatus("");
+    setError("");
+    setNewForm((current) => (current ?? 0) + 1);
+  }
+
   return <section className={styles.card}>
     <div className={styles.heading}>
-      <h2>Skills</h2><button type="button" className="secondary" disabled={working} onClick={() => void change(async () => {
+      <h2>Skills</h2><div className={styles.actions}><button type="button" className="secondary" disabled={working} onClick={() => void change(async () => {
         const catalog = await getJson<{ languages: SkillLanguage[] }>("/api/skills/setup");
         setLanguages(catalog.languages);
       })}>Refresh skills</button>
+      <button type="button" className="secondary" disabled={working} onClick={configureNew}>Configure new skill</button></div>
     </div>
     <label>Skill<select aria-label="Skill" disabled={working} value={selection} onChange={(event) => select(event.target.value)}>
       <option value="">Choose a skill</option>
       {[...language.skills].sort((a, b) => a.name.localeCompare(b.name)).map((item) => <option key={item.id} value={item.id}>
         {item.name} ({item.repository || "file: " + (item.filename || item.id)}){item.skillCommit ? " · " + item.skillCommit.slice(0, 10) : ""}
       </option>)}
-      {language.id === "java" && !language.skills.some((item) => item.repository === modernization.repository) &&
-        <option value="modernization">{modernization.name} ({modernization.repository})</option>}
-      <option value="new">Import from Git…</option>
+      {showModernization && <option value={modernizationSkillSource.id}>
+        {modernizationSkillSource.name} ({modernizationSkillSource.repository}) · Import required
+      </option>}
     </select></label>
-    {!skill && !preset && selection !== "new" && <p className="hint">
-      Local skills are discovered in <code>skills/{language.id}/</code>. Use a <code>SKILL.md</code> inside a bundle folder.
-    </p>}
+    {!skill && !preset && <p className="hint">Put a Markdown skill or a bundle containing <code>SKILL.md</code> in
+      <code> skills/{language.id}/</code> and click <strong>Refresh skills</strong>. For a Git skill, enter the repository URL.</p>}
+    {preset && <p className="hint">Import this Git source to make the skill available in Launch batch.</p>}
     {skill && <div className={styles.fields}>
       <label>Skill display name<input key={skill.id + skill.name} defaultValue={skill.name} maxLength={120} disabled={working}
         onBlur={(event) => {
@@ -385,17 +399,21 @@ function SkillsPanel({ language, setLanguages }: {
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
       <p className="hint">{skill.description}</p>
     </div>}
-    {(skill?.repository || preset || selection === "new") &&
-      <GitSkillForm key={selection} skill={skill} preset={preset} working={working}
+    {(skill?.repository || preset || newForm !== undefined) &&
+      <GitSkillForm key={newForm === undefined ? selection : `new-${newForm}`} skill={skill} preset={preset} working={working}
         receive={(source) => void change(async () => {
           const imported = await postJson<CatalogSkill>("/api/skills/git", {
             language: language.id, ...source, name: skill?.name ?? source.name
           });
           show(imported);
-          setSelection(imported.id);
+          select(imported.id);
           setStatus("Available in Launch batch · " + imported.skillCommit);
         })} />}
     {skill?.skillCommit && <div className={styles.actions}>
+      <button type="button" className="secondary" disabled={working} onClick={() => void change(async () => {
+        const result = await postJson<{ commit: string }>(`/api/skills/git/${language.id}/${skill.id}/test`);
+        setStatus("Repository fetch succeeded · " + result.commit);
+      })}>Test Git access</button>
       <button type="button" className="secondary" disabled={working} onClick={() => void change(async () => {
         const updated = await postJson<CatalogSkill>(`/api/skills/git/${language.id}/${skill.id}/refresh`);
         show(updated);
@@ -418,7 +436,7 @@ function SkillsPanel({ language, setLanguages }: {
 type GitSource = { name?: string; repository: string; skillPath: string; ref: string; rulesPath: string };
 
 function GitSkillForm({ skill, preset, working, receive }: {
-  skill?: CatalogSkill; preset?: typeof modernization; working: boolean; receive: (source: GitSource) => void;
+  skill?: CatalogSkill; preset?: typeof modernizationSkillSource; working: boolean; receive: (source: GitSource) => void;
 }) {
   const initial: GitSource = {
     name: preset?.name,

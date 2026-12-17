@@ -17,7 +17,8 @@ import PerformancePage from "./pages/PerformancePage";
 type TodaySpend = {
   estimatedCostUsd?: number | null;
   pricedRuns?: number;
-  unpricedRuns?: number;
+  imputedRuns?: number;
+  assumedRuns?: number;
   costNote?: string;
   day?: string;
 };
@@ -90,13 +91,13 @@ function SidebarSpend() {
     };
   }, []);
 
-  const unpriced = spend?.unpricedRuns ?? 0;
+  const imputed = spend?.imputedRuns ?? 0;
   return (
     <div className="sidebar-foot">
       <div className="sidebar-spend">
         <strong>{formatUsd(spend?.estimatedCostUsd)}</strong>
         <span>total est. spent today</span>
-        {unpriced > 0 ? <small>{unpriced} run{unpriced === 1 ? "" : "s"} not priced</small> : null}
+        {imputed > 0 ? <small>Includes {imputed} inferred {imputed === 1 ? "cost" : "costs"}</small> : null}
       </div>
     </div>
   );

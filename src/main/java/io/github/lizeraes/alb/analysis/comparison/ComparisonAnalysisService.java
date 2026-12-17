@@ -5,6 +5,7 @@ import io.github.lizeraes.alb.analysis.ModelPriceBook;
 import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.persistence.RunRepository;
 import io.github.lizeraes.alb.experiment.ComparisonBuilderService;
+import io.github.lizeraes.alb.experiment.RunViews;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -36,9 +37,10 @@ public class ComparisonAnalysisService {
         List<Map<String, Object>> rows = builder.primaryEvidence(comparisonId,
                 repository.listRuns(null, null, null, null, null, null, true, comparisonId));
         backfillSnapshots(rows);
-        Map<String, Map<String, Double>> metrics = indexMetrics(repository.allMetrics());
+        Map<String, Map<String, Double>> metrics = indexMetrics(repository.comparisonMetrics(comparisonId));
         List<RunObservation> observations = new ArrayList<>();
         for (Map<String, Object> row : rows) {
+            if (RunViews.timedOut(row)) continue;
             observations.addAll(fromRow(row, metrics.getOrDefault(String.valueOf(row.get("id")), Map.of())));
         }
         ComparisonQuery expanded = expandObservedMetrics(query, observations);
@@ -93,6 +95,8 @@ public class ComparisonAnalysisService {
 
     private static ComparisonQuery expandObservedMetrics(ComparisonQuery query, List<RunObservation> observations) {
         ComparisonQuery copy = query.copy();
+        copy.performanceTracks = copy.performanceTracks.stream()
+                .map(track -> "optimized_runtime".equals(track) ? "out_of_the_box" : track).distinct().toList();
         LinkedHashSet<String> ids = new LinkedHashSet<>();
         if (copy.metrics == null || copy.metrics.isEmpty()) {
             for (MetricSpec spec : MetricCatalog.defaults()) {
@@ -114,16 +118,11 @@ public class ComparisonAnalysisService {
 
     static List<RunObservation> fromRow(Map<String, Object> row, Map<String, Double> metrics) {
         Map<String, Double> values = new LinkedHashMap<>(metrics == null ? Map.of() : metrics);
-        ModelPriceBook.estimateCents(firstModel(row), values)
+        ModelPriceBook.estimateCents(firstModel(row), String.valueOf(row.get("agent")), values)
                 .ifPresent(cents -> values.putIfAbsent(MetricCatalog.LIST_PRICE_CENTS, cents));
         String runId = String.valueOf(row.get("id"));
         String primaryTrack = performanceTrack(row.get("config_json"));
-        List<RunObservation> observations = new ArrayList<>();
-        observations.add(observation(row, runId, primaryTrack, slice(values, "")));
-        if (!"agent_optimized".equals(primaryTrack) && hasPrefix(values, "track.optimized_runtime.")) {
-            observations.add(observation(row, runId + "#optimized_runtime", "optimized_runtime", slice(values, "track.optimized_runtime.")));
-        }
-        return observations;
+        return List.of(observation(row, runId, primaryTrack, values));
     }
 
     private static RunObservation observation(Map<String, Object> row, String id, String track, Map<String, Double> metrics) {
@@ -157,27 +156,6 @@ public class ComparisonAnalysisService {
         return builder.build();
     }
 
-    private static boolean hasPrefix(Map<String, Double> metrics, String prefix) {
-        return metrics.keySet().stream().anyMatch(name -> name.startsWith(prefix));
-    }
-
-    private static Map<String, Double> slice(Map<String, Double> metrics, String prefix) {
-        Map<String, Double> out = new LinkedHashMap<>();
-        for (Map.Entry<String, Double> entry : metrics.entrySet()) {
-            String name = entry.getKey();
-            if (prefix.isEmpty()) {
-                if (!name.startsWith("track.")) {
-                    out.put(name, entry.getValue());
-                }
-            } else if (name.startsWith(prefix)) {
-                out.put(name.substring(prefix.length()), entry.getValue());
-            } else if (!name.startsWith("track.") && !name.startsWith("runtime.")) {
-                out.put(name, entry.getValue());
-            }
-        }
-        return out;
-    }
-
     private void backfillSnapshots(List<Map<String, Object>> rows) {
         for (Map<String, Object> row : rows) {
             if (notBlank(row.get("model_snapshot"))) {
@@ -206,7 +184,7 @@ public class ComparisonAnalysisService {
             }
             String track = node.path("performanceTrack").asString("");
             if (!track.isBlank()) {
-                return track;
+                return "optimized_runtime".equals(track) ? "out_of_the_box" : track;
             }
         } catch (Exception ignored) {
             if (text.contains("\"agentOptimized\":true") || text.contains("\"agentOptimized\": true")) {
@@ -230,7 +208,7 @@ public class ComparisonAnalysisService {
         return value != null && !String.valueOf(value).isBlank() && !"null".equals(String.valueOf(value));
     }
 
-    private static Map<String, Map<String, Double>> indexMetrics(List<Map<String, Object>> rows) {
+    static Map<String, Map<String, Double>> indexMetrics(List<Map<String, Object>> rows) {
         Map<String, Map<String, Double>> byRun = new HashMap<>();
         for (Map<String, Object> row : rows) {
             Object value = row.get("value");

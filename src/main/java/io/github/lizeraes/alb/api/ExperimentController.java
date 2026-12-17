@@ -144,7 +144,7 @@ public class ExperimentController {
                 dto.researchQuestion(),
                 dto.hypothesis(),
                 Boolean.TRUE.equals(dto.reuseOnly()),
-                dto.languageMcp()
+                dto.languageMcp(), Boolean.TRUE.equals(dto.factorialSkills()), Boolean.TRUE.equals(dto.factorialMcp())
         );
     }
 }

@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getJson, postJson, putJson, type TaskDetail, type TaskFile, type TaskSummary } from "../api";
 
-const CATEGORIES = [
-  { id: "from_scratch", label: "From scratch" },
-  { id: "bug_fix", label: "Bug fix" },
-  { id: "feature_extension", label: "Feature extension" }
-];
+import { taskCategories as CATEGORIES } from "../taskCategories";
 
 export default function TasksPage() {
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
@@ -94,6 +90,7 @@ export default function TasksPage() {
       if (["task.json", "prompt.md", "spec.md"].includes(next.name)) {
         const refreshed = await getJson<TaskDetail>(`/api/tasks/${selected}`);
         setDetail(refreshed);
+        setTasks((current) => current.map((task) => task.id === refreshed.id ? refreshed : task));
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -187,7 +184,7 @@ export default function TasksPage() {
               >
                 <strong>{task.title}</strong>
                 <span className="badge">{task.categoryLabel}</span>
-                <div className="split">{task.id} · {task.languages.join(", ")}</div>
+                <div className="split">{task.id} · {task.languages.join(", ")} · {task.hasPerformance ? "Performance harness present" : "No performance harness"}</div>
               </button>
             ))}
           </div>
@@ -213,10 +210,14 @@ export default function TasksPage() {
                         {" · "}
                         test: {spec.testCommand}
                       </div>
+                      <div className="split">{spec.performanceCommand ? <>Performance harness · <code>{spec.performanceCommand}</code></>
+                        : "No performance harness configured"}</div>
                     </div>
                   ))}
                 </div>
               )}
+              <p className="hint">A task needs a benchmark entry point and a <code>performanceCommand</code> in
+                <code> task.json</code> for each language you want to measure.</p>
               <div className="file-split">
                 <div>
                   <div className="guide-label">Files</div>

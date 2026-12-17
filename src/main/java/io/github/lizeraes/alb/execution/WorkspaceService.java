@@ -29,11 +29,15 @@ public class WorkspaceService {
     }
 
     public Path createAgentWorkspace(String runId, TaskDefinition task, LanguageId language, LanguageSkill skill) throws IOException {
+        return createAgentWorkspaceWithSkills(runId, task, language, skill == null ? List.of() : List.of(skill));
+    }
+
+    public Path createAgentWorkspaceWithSkills(String runId, TaskDefinition task, LanguageId language, List<LanguageSkill> skills) throws IOException {
         Path workspace = properties.workspacesDir().resolve(runId).resolve("agent");
         Files.createDirectories(workspace);
         Path source = task.languageDir(language);
         copyTree(source, workspace, path -> !isHiddenPath(source.relativize(path)));
-        if (skill != null) {
+        for (LanguageSkill skill : skills) {
             installSkill(workspace, skill);
         }
         gitInit(workspace);

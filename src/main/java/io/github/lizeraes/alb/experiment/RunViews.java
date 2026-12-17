@@ -58,15 +58,29 @@ public final class RunViews {
         }).toList();
     }
 
+    public static Map<String, Object> environment(Map<String, Object> run, JsonMapper mapper) {
+        return readObject(run.get("environment_json"), mapper);
+    }
+
     public static String jdkVersion(Map<String, Object> run, JsonMapper mapper) {
-        var environment = readObject(run.get("environment_json"), mapper);
+        var environment = environment(run, mapper);
         String compiler = blankToNull(string(environment.get("jdkVersion")));
         return compiler != null ? compiler : blankToNull(string(environment.get("javaVersion")));
     }
 
+    public static boolean timedOut(Map<String, Object> run) {
+        return "timed_out".equals(run.get("status")) || "timed_out".equals(run.get("batch_status"));
+    }
+
+    public static boolean mcpDisabled(Map<String, Object> configuration) {
+        return blankToNull(string(configuration.get("mcp"))) == null
+                && ("disabled".equals(configuration.get("mcpState"))
+                    || configuration.get("schemaVersion") instanceof Number version && version.intValue() >= 2);
+    }
+
     public static Map<String, Object> inputParameters(Map<String, Object> configuration) {
         Map<String, Object> inputs = new LinkedHashMap<>(configuration);
-        List.of("schemaVersion", "historical", "benchmarkVersion", "frameworkRevision", "taskFingerprint",
+        List.of("schemaVersion", "historical", "historicalCuration", "benchmarkVersion", "frameworkRevision", "taskFingerprint",
                 "skillFingerprint", "promptFingerprint", "evaluatorVersion").forEach(inputs::remove);
         return inputs;
     }
@@ -75,6 +89,7 @@ public final class RunViews {
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("runSchemaVersion", configuration.get("schemaVersion"));
         values.put("historical", configuration.get("historical"));
+        values.put("historicalCuration", configuration.get("historicalCuration"));
         values.put("runId", run.get("id"));
         values.put("sourceBatchId", run.get("experiment_id"));
         values.put("repetition", run.get("attempt_number"));
@@ -89,6 +104,7 @@ public final class RunViews {
         values.put("skillCommit", configuration.get("skillCommit"));
         values.put("skillSourceId", configuration.get("skillSourceId"));
         values.put("skillPath", configuration.get("skillPath"));
+        values.put("skillComponents", configuration.get("skillComponents"));
         values.put("promptFingerprint", configuration.get("promptFingerprint"));
         values.put("evaluatorRevision", configuration.get("evaluatorVersion"));
         values.put("environment", readObject(run.get("environment_json"), mapper));

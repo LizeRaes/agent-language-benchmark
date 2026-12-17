@@ -1,12 +1,16 @@
 package io.github.lizeraes.alb.analysis;
 
+import io.github.lizeraes.alb.catalog.TaskCatalog;
+import io.github.lizeraes.alb.config.AlbProperties;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SpendEstimatorTest {
@@ -26,25 +30,56 @@ class SpendEstimatorTest {
     }
 
     @Test
-    void batchSumIgnoresUnpricedRunsInsteadOfCallingThemZero() {
-        SpendEstimator.BatchSpend spend = SpendEstimator.fromRunEstimates(List.of(
-                Optional.of(1.25),
-                Optional.empty(),
-                Optional.of(0.50)
-        ));
-        assertEquals(1.75, spend.estimatedUsd(), 1e-6);
-        assertEquals(2, spend.pricedRuns());
-        assertEquals(1, spend.unpricedRuns());
+    void prefersTaskThenAgentSkillAndMcpAndBroadensWhenNecessary() {
+        var target = new SpendEstimator.Key("task", "bug", "codex", "skill", "mcp", null);
+        var otherTask = new SpendEstimator.Sample(new SpendEstimator.Key("other", "bug", "codex", "skill", "mcp", null), 9.0, 90.0);
+        var otherCategory = new SpendEstimator.Sample(new SpendEstimator.Key("third", "feature", "codex", "skill", "mcp", null), 8.0, 80.0);
+        var otherAgent = new SpendEstimator.Sample(new SpendEstimator.Key("task", "bug", "gemini", "skill", "mcp", null), 4.0, 40.0);
+        var otherSkill = new SpendEstimator.Sample(new SpendEstimator.Key("task", "bug", "codex", "old", "mcp", null), 3.0, 30.0);
+        var otherMcp = new SpendEstimator.Sample(new SpendEstimator.Key("task", "bug", "codex", "skill", "other", null), 2.0, 20.0);
+        var exact = new SpendEstimator.Sample(target, 1.0, 10.0);
+        assertEquals(1, SpendEstimator.forecastFor(target, List.of(otherTask, otherAgent, otherSkill, otherMcp, exact)).costUsd());
+        assertEquals(20, SpendEstimator.forecastFor(target, List.of(otherTask, otherAgent, otherSkill, otherMcp)).agentSeconds());
+        assertEquals(4, SpendEstimator.forecastFor(target, List.of(otherTask, otherAgent)).costUsd());
+        assertEquals(9, SpendEstimator.forecastFor(target, List.of(otherCategory, otherTask)).costUsd());
+        assertEquals(8, SpendEstimator.forecastFor(target, List.of(otherCategory)).costUsd());
+        var cold = SpendEstimator.forecastFor(target, List.of());
+        assertTrue(cold.assumedCost() && cold.assumedTime());
+        assertTrue(cold.costUsd() > 0 && cold.agentSeconds() > 0);
     }
 
     @Test
-    void emptyBatchHasNoFakeZeroSpend() {
-        SpendEstimator.BatchSpend spend = SpendEstimator.fromRunEstimates(List.of(
-                Optional.empty(),
-                Optional.empty()
-        ));
-        assertNull(spend.estimatedUsd());
-        assertEquals(0, spend.pricedRuns());
-        assertEquals(2, spend.unpricedRuns());
+    void proratesInterruptedWorkAndKeepsQueuedForecastOutOfAccruedSpend() {
+        var json = JsonMapper.builder().build();
+        var estimator = new SpendEstimator(null, new TaskCatalog(new AlbProperties(), json), json);
+        var completed = row("completed", "succeeded");
+        completed.put("reported_usd", 0.9);
+        completed.put("agent_ms", 60_000);
+        var interrupted = row("interrupted", "cancelled");
+        interrupted.put("agent_ms", 15_000);
+        var afterRestart = row("restart", "cancelled");
+        afterRestart.put("agent_started_at", "2026-12-17T00:00:00Z");
+        afterRestart.put("agent_ended_at", "2026-12-17T07:00:00Z");
+        afterRestart.put("last_cli_at", "2026-12-17T00:00:16Z");
+        afterRestart.put("config_json", "{\"timeout\":\"PT20M\"}");
+        var stopped = row("stopped", "cancelled");
+        var queued = row("queued", "queued");
+        var ledger = estimator.new Ledger(List.of(completed, interrupted, stopped, queued, afterRestart));
+        assertEquals(0.225, ledger.run("interrupted", null).spentUsd(), 1e-9);
+        assertEquals("elapsed", ledger.run("interrupted", null).method());
+        assertEquals(0.24, ledger.run("restart", null).spentUsd(), 1e-9);
+        assertEquals(0, ledger.run("stopped", null).total().costUsd());
+        assertEquals(0, ledger.run("queued", null).spentUsd());
+        assertEquals(0.9, ledger.run("queued", null).total().costUsd(), 1e-9);
+        var batch = ledger.summarizeWhere(row -> true);
+        assertEquals(1.365, batch.estimatedUsd(), 1e-9);
+        assertEquals(2.265, batch.projectedUsd(), 1e-9);
+        assertEquals(151, batch.agentSeconds());
+        assertEquals(2, batch.imputedRuns());
+    }
+
+    private static Map<String, Object> row(String id, String status) {
+        return new LinkedHashMap<>(Map.of("run_id", id, "status", status, "agent", "codex",
+                "task_id", "unit-converter-bug-fix", "category", "bug_fix"));
     }
 }

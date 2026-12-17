@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import BatchOriginTag from "../components/BatchOriginTag";
 import { batchTitle, formatUsd, getJson, postJson, runLabel, type ExperimentRow, type LiveFeed, type LiveRun } from "../api";
 import { shortAgent } from "../tags";
+import { formatAgentTime } from "../components/EstimateSummary";
 
 export default function LivePage() {
   const [params, setParams] = useSearchParams();
@@ -134,13 +135,15 @@ export default function LivePage() {
         </select>
       </label>}
       {cancelResult && <p role="status" className="notice">{cancelResult}</p>}
-      {batch ? (
+      {feed.runs.length > 0 ? (
         <div className="live-summary">
           <div>
-            <div className="metric">{formatUsd(feed.estimatedCostUsd)}<small>est. money spent</small></div>
-            {feed.unpricedRuns ? (
-              <div className="split">{feed.unpricedRuns} not priced</div>
-            ) : null}
+            <div className="metric">{formatUsd(feed.estimatedCostUsd)}<small>est. spent so far</small></div>
+            {feed.imputedRuns ? <div className="split">Includes {feed.imputedRuns} inferred {feed.imputedRuns === 1 ? "cost" : "costs"}</div> : null}
+          </div>
+          <div>
+            <div className="metric">{formatUsd(feed.estimatedTotalCostUsd)}<small>est. total cost</small></div>
+            <div className="split">{formatAgentTime(feed.estimatedAgentSeconds)} est. total agent time</div>
           </div>
           <div className="live-progress">
             <div className="metric">{feed.completedCount ?? 0}/{feed.totalCount ?? feed.runs.length}<small>finished</small></div>
@@ -247,7 +250,8 @@ function LiveCard({
           <div className="split">{tokenCount == null ? "not reported yet" : `${run.inputTokens} in · ${run.outputTokens} out`}</div>
         </div>
         <div>
-          <div className="metric">{formatUsd(run.estimatedCostUsd)}<small>est. spend</small></div>
+          <div className="metric">{formatUsd(run.estimatedCostUsd)}<small>est. spent</small></div>
+          {run.active && <div className="split">{formatUsd(run.estimatedTotalCostUsd)} est. total · {formatAgentTime(run.estimatedAgentSeconds)} agent time</div>}
         </div>
         <div>
           <div className="metric">+{run.linesAdded} / −{run.linesRemoved}<small>changed code lines</small></div>

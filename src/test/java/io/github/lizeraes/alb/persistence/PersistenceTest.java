@@ -5,6 +5,20 @@ import io.github.lizeraes.alb.experiment.ExperimentService;
 import io.github.lizeraes.alb.experiment.ExperimentRequest;
 import io.github.lizeraes.alb.experiment.RunOrchestrator;
 import io.github.lizeraes.alb.experiment.PlannedAttempt;
+import io.github.lizeraes.alb.experiment.PerformanceSettings;
+import io.github.lizeraes.alb.artifact.ArtifactStore;
+import io.github.lizeraes.alb.catalog.TaskCatalog;
+import io.github.lizeraes.alb.catalog.TaskDefinition;
+import io.github.lizeraes.alb.catalog.TaskPerformanceSpec;
+import io.github.lizeraes.alb.catalog.SkillCatalog;
+import io.github.lizeraes.alb.catalog.McpServers;
+import io.github.lizeraes.alb.config.AlbProperties;
+import io.github.lizeraes.alb.eval.perf.PerformanceHarness;
+import io.github.lizeraes.alb.eval.perf.PerformanceMeasureService;
+import io.github.lizeraes.alb.execution.CancellationToken;
+import io.github.lizeraes.alb.execution.CommandResult;
+import io.github.lizeraes.alb.execution.WorkspaceService;
+import io.github.lizeraes.alb.experiment.LiveProgressService;
 import io.github.lizeraes.alb.agent.AgentSettingsStore;
 import io.github.lizeraes.alb.domain.AgentId;
 import io.github.lizeraes.alb.domain.LanguageId;
@@ -71,6 +85,100 @@ class PersistenceTest {
 
     @Autowired
     JsonMapper mapper;
+
+    @Autowired TaskCatalog taskCatalog;
+    @Autowired WorkspaceService workspaces;
+    @Autowired ArtifactStore artifacts;
+    @Autowired LiveProgressService live;
+    @Autowired AlbProperties properties;
+    @Autowired SkillCatalog skillCatalog;
+
+    @Test
+    void queuesAndInstallsBothMembersOfACombinedIntervention() throws Exception {
+        Path skills = Files.createDirectories(properties.getPrivateDir().resolve("skills/java"));
+        Files.writeString(skills.resolve("compound-a.md"), "# Compound A");
+        Files.writeString(skills.resolve("compound-b.md"), "# Compound B");
+        String batch = UUID.randomUUID().toString();
+        repository.insertExperiment(batch, "Combined interventions", "", null, "{}", 1, 1, repository.nextBatchNumber());
+        var servers = List.of(
+                new McpServers.Binding("server-a", "http://127.0.0.1:8123/mcp", null, null, List.of(), null),
+                new McpServers.Binding("server-b", "http://127.0.0.1:8124/mcp", null, null, List.of(), null));
+        var attempt = new PlannedAttempt("ledger-from-scratch", LanguageId.JAVA, AgentId.CODEX, "",
+                ToolingProfile.BASELINE, 1, false, "compound-a+compound-b", "Compound A + Compound B", servers);
+        String id = orchestrator.createQueuedRun(batch, attempt, Duration.ofMinutes(2), Map.of(), Map.of());
+        var run = repository.findRun(id).orElseThrow();
+        var config = mapper.readTree(String.valueOf(run.get("config_json")));
+        assertEquals(2, config.path("mcpBindings").size());
+        assertEquals(2, config.path("skillComponents").size());
+        String prompt = (String) run.get("prompt_text");
+        assertTrue(prompt.contains("$compound-a") && prompt.contains("$compound-b"));
+        assertTrue(prompt.contains("alb_server-a") && prompt.contains("alb_server-b"));
+        var selected = List.of(skillCatalog.require(LanguageId.JAVA, "compound-a"), skillCatalog.require(LanguageId.JAVA, "compound-b"));
+        var workspace = workspaces.createAgentWorkspaceWithSkills(id, taskCatalog.require(attempt.taskId()), attempt.language(), selected);
+        for (var skill : selected) {
+            assertTrue(Files.isRegularFile(workspace.resolve(".agents/skills").resolve(skill.workspaceDirectory()).resolve("SKILL.md")));
+        }
+    }
+
+    @Test
+    void fillsOnlyMissingMeasurementsAndPoolsRuntimeSettingsPerRun() throws Exception {
+        String batch = UUID.randomUUID().toString();
+        repository.insertExperiment(batch, "Performance coverage", "", null, "{}", 2, 1, repository.nextBatchNumber());
+        var plan = new PlannedAttempt("transaction-pipeline", LanguageId.JAVA, AgentId.CODEX, "",
+                ToolingProfile.BASELINE, 1, false);
+        String first = orchestrator.createQueuedRun(batch, plan, Duration.ofMinutes(2), Map.of(), Map.of());
+        String second = orchestrator.createQueuedRun(batch, plan, Duration.ofMinutes(2), Map.of(), Map.of());
+        List<String> ids = List.of(first, second);
+        for (String id : ids) {
+            repository.updateRun(id, Map.of("status", "succeeded", "success", 1));
+            Files.createDirectories(workspaces.existing(id, "eval"));
+        }
+        var harness = new PerformanceHarness(null) {
+            @Override
+            public CommandResult measure(TaskDefinition task, LanguageId language, Path workspace, Path stdout, Path stderr,
+                                         Duration timeout, CancellationToken cancellation, PerformanceSettings settings,
+                                         TaskPerformanceSpec spec, String track, int fork, long seed) throws java.io.IOException {
+                int value = settings.workloadSize() == 1_000_000L ? 10 : "optimized_runtime".equals(track) ? 50 : 30;
+                Files.writeString(stdout, mapper.writeValueAsString(Map.of("track", track, "p95_ms", value)) + "\n");
+                return new CommandResult(settings.workloadSize() == 10_000 ? 1 : 0, Duration.ZERO, false, false);
+            }
+        };
+        var performance = new PerformanceMeasureService(repository, taskCatalog, workspaces, artifacts, harness, live, properties, mapper);
+        assertEquals(0, awaitPerformance(performance, performance.start(List.of(first), PerformanceSettings.defaults(), 1)).get("failed"));
+        var custom = new PerformanceSettings(true, List.of("out_of_the_box", "optimized_runtime"),
+                null, null, 1, 100_000, 5, null);
+        var fill = performance.start(ids, custom, 3);
+        assertEquals(5, fill.get("total"));
+        assertEquals(0, awaitPerformance(performance, fill).get("failed"));
+        var failing = new PerformanceSettings(true, List.of("out_of_the_box"), null, null, 1, 10_000, 5, null);
+        assertEquals(1, awaitPerformance(performance, performance.start(List.of(first), failing, 4)).get("failed"));
+        var results = (List<?>) performance.snapshot(ids).get("runs");
+        assertEquals(1, ((Map<?, ?>) results.get(0)).get("defaultMeasurements"));
+        assertEquals(2, ((Map<?, ?>) results.get(0)).get("customMeasurements"));
+        assertEquals(3, ((Map<?, ?>) results.get(1)).get("customMeasurements"));
+        assertEquals(1L, ((Map<?, ?>) results.get(0)).get("unsuccessfulMeasurements"));
+        assertEquals(0, performance.start(ids, custom, 3).get("total"));
+        String comparison = UUID.randomUUID().toString();
+        repository.insertComparison(comparison, null, "Performance", null, "", "{}");
+        repository.addRunsToComparison(comparison, ids);
+        var runtime = repository.comparisonMetrics(comparison).stream()
+                .filter(row -> "runtime.p95_ms".equals(row.get("name"))).toList();
+        assertEquals(2, runtime.size());
+        assertEquals(30.0, runtime.stream().filter(row -> first.equals(row.get("run_id"))).findFirst().orElseThrow().get("value"));
+        assertEquals(40.0, runtime.stream().filter(row -> second.equals(row.get("run_id"))).findFirst().orElseThrow().get("value"));
+    }
+
+    private Map<String, Object> awaitPerformance(PerformanceMeasureService performance, Map<String, Object> started) throws InterruptedException {
+        String id = String.valueOf(started.get("id"));
+        for (int attempt = 0; attempt < 300; attempt++) {
+            var job = performance.job(id);
+            if (!"running".equals(job.get("status"))) {
+                return job;
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("Performance measurements did not finish");
+    }
 
     @Test
     void cancellingAPausedBatchCancelsOnlyItsPendingRunsAndKeepsFinishedResults() {

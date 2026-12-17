@@ -5,6 +5,8 @@ import { parameterTone } from "../components/ParameterValue";
 import { useBatchCatalog, type Option } from "../components/useBatchCatalog";
 import styles from "./SetupPage.module.css";
 import { toolLabel } from "../components/tooling";
+import { taskCategories } from "../taskCategories";
+import { modernizationSkillSource, needsModernizationImport } from "../components/skillSources";
 
 export type LaunchFields = {
   taskIds: string[];
@@ -12,6 +14,8 @@ export type LaunchFields = {
   agents: string[];
   languageSkills: Record<string, string[]>;
   languageMcp?: Record<string, string[]>;
+  factorialSkills?: boolean;
+  factorialMcp?: boolean;
   agentModels: Record<string, string[]>;
   toolingProfiles: string[];
   repetitions: string;
@@ -42,14 +46,16 @@ export function launchMatrix(fields: LaunchFields) {
   const controlsValid = [repetitions, concurrency, timeout].every(positiveWholeNumber)
     && (batchTimeout === "" || positiveWholeNumber(batchTimeout));
   const optionsReady = taskIds.length > 0 && languages.length > 0 && agents.length > 0 && toolingProfiles.length > 0
-    && languages.every((language) => (languageSkills[language] ?? ["without"]).length > 0)
-    && languages.every((language) => (languageMcp[language] ?? [""]).length > 0)
+    && (fields.factorialSkills || languages.every((language) => (languageSkills[language] ?? ["without"]).length > 0))
+    && (fields.factorialMcp || languages.every((language) => (languageMcp[language] ?? [""]).length > 0))
     && agents.every((agent) => (agentModels[agent] ?? [""]).length > 0);
   const matrix: Matrix | null = controlsValid && optionsReady ? {
     taskIds, languages, agents, toolingProfiles,
     languageSkills: Object.fromEntries(languages.map((language) => [language, languageSkills[language] ?? ["without"]])),
     languageMcp: Object.fromEntries(languages.filter((language) => languageMcp[language]?.some(Boolean))
       .map((language) => [language, languageMcp[language]])),
+    factorialSkills: fields.factorialSkills || undefined,
+    factorialMcp: fields.factorialMcp || undefined,
     agentModels: Object.fromEntries(agents.map((agent) => [agent, agentModels[agent] ?? [""]])),
     repetitions: Number(repetitions), concurrency: Number(concurrency),
     timeout: "PT" + timeout + "M",
@@ -80,12 +86,20 @@ export default function BatchFields({ value, update, catalog, disabled = false, 
     id: agent.agent, label: agent.displayName, detail: agent.readiness.replaceAll("_", " ")
   }));
 
+  const taskOptions = catalog.tasks.map((task) => ({
+    id: task.id, label: `${task.title} (v. ${task.version}${task.hasPerformance ? " · perf. harness present" : ""})`,
+    detail: task.performanceLanguages?.length ? task.performanceLanguages.map((id) => languageNames[id] ?? id).join(", ") : undefined,
+    group: taskCategories.some(({ id }) => id === task.category) ? task.category : "varia"
+  }));
+  const taskGroups = taskCategories.map((group) => ({
+    ...group, options: taskOptions.filter((option) => option.group === group.id)
+  })).filter((group) => group.options.length > 0);
+
   return <fieldset className={styles.batchFields} disabled={disabled}>
     <section className={styles.section}>
       <h2>Workload</h2>
-      <Dropdown label="Tasks" options={catalog.tasks.map((task) => ({
-        id: task.id, label: task.title, detail: task.version
-      }))} selected={taskIds} change={(value) => set("taskIds", value)} />
+      <Dropdown label="Tasks" options={taskOptions} groups={taskGroups}
+        selected={taskIds} change={(value) => set("taskIds", value)} />
     </section>
 
     <section className={styles.section}>
@@ -95,6 +109,7 @@ export default function BatchFields({ value, update, catalog, disabled = false, 
         {languages.map((language) => {
           const label = languageOptions.find((item) => item.id === language)?.label ?? language;
           const group = catalog.skills.find((item) => item.id === language);
+          const needsImport = needsModernizationImport(group);
           const tooling = catalog.tooling[language];
           const [runtimeLabel, runtimeValue] = runtimes[language] ?? ["Runtime version", "Installed runtime"];
           return (
@@ -107,14 +122,21 @@ export default function BatchFields({ value, update, catalog, disabled = false, 
                     options={[withoutSkill, ...(group?.skills || []).map((skill) => ({
                       id: skill.id, label: skill.name + (skill.skillCommit ? " · " + skill.skillCommit.slice(0, 10) : ""),
                       detail: skill.description
-                    }))]}
+                    })), ...(needsImport ? [{
+                      id: modernizationSkillSource.id, label: modernizationSkillSource.name,
+                      detail: "Import required", disabled: true
+                    }] : [])]}
                     selected={languageSkills[language] ?? [withoutSkill.id]}
                     change={(values) => set("languageSkills", { ...languageSkills, [language]: values })} />
+                  {needsImport ? <Link className={styles.hint} to="/tooling?language=java&skill=modernization">Open modernization Git source</Link>
+                    : !catalog.loading && !group?.skills.length &&
+                    <Link className={styles.hint} to={`/tooling?language=${encodeURIComponent(language)}`}>Configure skills for {label}</Link>}
                 </div>
                 <div className={styles.field}>
                   <Dropdown label="MCP servers" scope={label}
                     options={[{ id: "", label: "Without MCP" }, ...(tooling?.mcpServers ?? []).filter((server) => server.connectable)
-                      .map((server) => ({ id: server.name, label: server.displayName || server.name, detail: server.tools.map(toolLabel).join(" · ") }))]}
+                      .map((server) => ({ id: server.name, label: server.displayName || server.name,
+                        detail: [...(server.port ? [`Port ${server.port}`] : []), ...server.tools.map(toolLabel)].join(" · ") }))]}
                     selected={languageMcp[language] ?? [""]}
                     change={(values) => set("languageMcp", { ...languageMcp, [language]: values })} />
                   {!!tooling?.mcpServers.some((server) => server.connectable) &&
@@ -128,6 +150,13 @@ export default function BatchFields({ value, update, catalog, disabled = false, 
           );
         })}
       </div>
+      <div className={styles.sweepOptions}>
+        <label><input type="checkbox" checked={!!value.factorialSkills}
+          onChange={(event) => set("factorialSkills", event.target.checked)} />Full factorial skills</label>
+        <label><input type="checkbox" checked={!!value.factorialMcp}
+          onChange={(event) => set("factorialMcp", event.target.checked)} />Full factorial MCP servers</label>
+      </div>
+      <p className={styles.hint}>A full factorial sweep includes none, each selected option alone, and every combination within each language.</p>
     </section>
 
     <section className={styles.section}>
@@ -164,18 +193,27 @@ export default function BatchFields({ value, update, catalog, disabled = false, 
   </fieldset>;
 }
 
-function Dropdown({ label, scope, options, selected, change }: {
+function Dropdown({ label, scope, options, groups, selected, change }: {
   label: string; scope?: string; options: Option[]; selected: string[]; change: (ids: string[]) => void;
+  groups?: Array<{ id: string; label: string; options: Option[] }>;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
   const accessibleName = scope ? scope + " " + label : label;
+  const available = options.filter((option) => !option.disabled);
+  const selectedCount = available.filter((option) => selected.includes(option.id)).length;
   const picked = selected.map((value) => options.find((option) => option.id === value)
     || { id: value, label: value || (label === "MCP servers" ? "Without MCP" : defaultModel.label) });
   const toggle = (value: string) => change(selected.includes(value)
     ? selected.filter((item) => item !== value) : [...selected, value]);
+  function renderOption(option: Option) {
+    return <button key={option.id} type="button" className={styles.option} aria-pressed={selected.includes(option.id)}
+      disabled={option.disabled} data-parameter-tone={parameterTone(option.id || option.label)} onClick={() => toggle(option.id)}>
+      {option.label}{option.detail && <small>{option.detail}</small>}
+    </button>;
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -200,8 +238,8 @@ function Dropdown({ label, scope, options, selected, change }: {
     <div className={styles.dropdown} ref={root}>
       <span className={styles.label}>{label}</span>
       <button ref={trigger} className={styles.trigger} type="button" aria-label={accessibleName}
-        aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
-        {picked.length ? picked.length + " selected" : "Choose " + label.toLowerCase()}
+        aria-describedby={id + "-count"} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+        <span id={id + "-count"}>{selectedCount} of {available.length} selected</span>
         <span className={styles.chevron} aria-hidden="true" />
       </button>
       {picked.length > 0 && <ul aria-label={"Selected " + accessibleName.toLowerCase()} className={styles.chips}>
@@ -212,12 +250,10 @@ function Dropdown({ label, scope, options, selected, change }: {
       </ul>}
       {open && <div id={id} role="group" aria-label={accessibleName + " options"} className={styles.options}>
         {options.length === 0 && <p className={styles.hint}>No options available</p>}
-        {options.map((option) => (
-          <button key={option.id} type="button" className={styles.option} aria-pressed={selected.includes(option.id)}
-            data-parameter-tone={parameterTone(option.id || option.label)} onClick={() => toggle(option.id)}>
-            {option.label}{option.detail && <small>{option.detail}</small>}
-          </button>
-        ))}
+        {groups ? groups.map((group) => <details key={group.id} className={styles.optionGroup}>
+          <summary>{group.label}</summary>
+          {group.options.map(renderOption)}
+        </details>) : options.map(renderOption)}
       </div>}
     </div>
   );

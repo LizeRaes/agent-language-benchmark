@@ -62,7 +62,11 @@ public class TaskLibrary {
         body.put("summary", task.summary());
         body.put("evaluatorVersion", task.evaluatorVersion());
         body.put("languages", task.languages().keySet().stream().map(LanguageId::id).toList());
-        body.put("hasPerformance", task.languages().values().stream().anyMatch(spec -> spec.performanceCommand() != null));
+        var performanceLanguages = task.languages().entrySet().stream()
+                .filter(entry -> entry.getValue().performanceCommand() != null)
+                .map(entry -> entry.getKey().id()).toList();
+        body.put("hasPerformance", !performanceLanguages.isEmpty());
+        body.put("performanceLanguages", performanceLanguages);
         TaskPerformanceSpec performance = task.performance();
         body.put("performance", Map.of(
                 "kind", performance.kind(),

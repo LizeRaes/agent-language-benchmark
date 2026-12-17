@@ -2,7 +2,7 @@
   "id": "java-meter-modernization",
   "family": "java-meter-modernization",
   "version": "1.0.0",
-  "category": "feature_extension",
+  "category": "modernization",
   "title": "Modernize a Java 8 meter report to JDK 21",
   "summary": "Migrate a working Maven report to JDK 21 records, a sealed result, and safe file handling while preserving behavior.",
   "evaluatorVersion": "1",

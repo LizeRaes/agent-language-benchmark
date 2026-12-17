@@ -16,7 +16,7 @@ import { evidenceLevel, evidenceLine } from "../comparison/findings";
 import { languageName, shortAgent } from "../tags";
 import { DatasetPanel } from "./comparison/DatasetPanel";
 import { ExplorePanel } from "./comparison/ExplorePanel";
-import { OverviewPanel } from "./comparison/OverviewPanel";
+import { ConfigurationOverview } from "./comparison/ConfigurationOverview";
 import { RunsPanel } from "./comparison/RunsPanel";
 import { PerformancePanel } from "./performance/PerformancePanel";
 
@@ -30,6 +30,7 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
   const [report, setReport] = useState<AnalyzeReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [revision, refreshMembership] = useState(0);
   const [advanced, setAdvanced] = useState(false);
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -73,7 +74,7 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
     return () => {
       cancelled = true;
     };
-  }, [comparisonId]);
+  }, [comparisonId, revision]);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,7 +90,7 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
     return () => {
       cancelled = true;
     };
-  }, [comparisonId, query]);
+  }, [comparisonId, query, revision]);
 
   useEffect(() => {
     setSearchParams(queryToSearch(query, focusMetric, {
@@ -149,24 +150,6 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
     setTab("runs");
   }
 
-  function exploreCombo(agent: string, language: string) {
-    setQuery((current) => ({ ...current, agents: [agent], languages: [language] }));
-    setTab("explore");
-  }
-
-  async function subcompare(agent: string, language: string) {
-    const runIds = allRuns
-      .filter((run) => run.agent === agent && (run.languageKey || run.language) === language)
-      .map((run) => run.id);
-    if (runIds.length === 0) return;
-    const created = await postJson<ExperimentRow>("/api/comparisons", {
-      name: `${comparisonTitle(detail)} · ${shortAgent(agent)} × ${languageName(language)}`,
-      description: `Subcomparison of existing runs for ${shortAgent(agent)} in ${languageName(language)}.`,
-      runIds
-    });
-    window.location.href = `/results/${created.id}`;
-  }
-
   const title = comparisonTitle(detail);
 
   return (
@@ -203,13 +186,13 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
         </div>
         <h1>{title}</h1>
         <p className="summary-line">
-          {report ? evidenceLine(report) : `${allRuns.length} runs`}
-          {report ? <span className={`badge ${evidenceLevel(report) === "Low evidence" ? "warn" : "muted"}`}>{evidenceLevel(report)}</span> : null}
+          {report && tab !== "overview" ? evidenceLine(report) : `${allRuns.length} runs`}
+          {report && tab !== "overview" ? <span className={`badge ${evidenceLevel(report) === "Low evidence" ? "warn" : "muted"}`}>{evidenceLevel(report)}</span> : null}
           {experiment.description ? <span className="muted"> · {experiment.description}</span> : null}
         </p>
       </header>
 
-      <div className="filter-toolbar">
+      {tab !== "overview" && <div className="filter-toolbar">
         <FilterMenu label="Task" values={query.categories} options={categories} display={categoryLabel} onChange={(categories) => patch({ categories })} />
         <FilterMenu label="Agents" values={query.agents} options={agents} display={shortAgent} onChange={(agents) => patch({ agents })} />
         <FilterMenu label="Languages" values={query.languages} options={languages} display={languageName} onChange={(languages) => patch({ languages })} />
@@ -219,7 +202,7 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
         <FilterMenu
           label="Track"
           values={query.performanceTracks}
-          options={["out_of_the_box", "optimized_runtime", "agent_optimized"]}
+          options={["out_of_the_box", "agent_optimized"]}
           display={trackLabel}
           onChange={(performanceTracks) => patch({ performanceTracks })}
         />
@@ -242,9 +225,9 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
           </select>
         </label>
         <button className="secondary compact" onClick={() => setAdvanced((value) => !value)}>{advanced ? "Hide stats" : "Stats"}</button>
-      </div>
+      </div>}
 
-      {advanced && (
+      {tab !== "overview" && advanced && (
         <div className="advanced-panel">
           <div className="preset-row">
             {PRESETS.map((preset) => (
@@ -320,21 +303,9 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
       </div>
 
       {error && <div className="notice bad">{error}</div>}
-      {report && !report.adjustedAvailable && tab === "overview" && (
-        <div className="notice">Controlled comparison unavailable. {report.adjustedUnavailableReason} Raw pooled values remain visible as a composition check only.</div>
-      )}
-
-      {tab === "overview" && report && (
-        <OverviewPanel
-          report={report}
-          focusMetric={focusMetric}
-          setFocusMetric={setFocusMetric}
-          valueMode={valueMode}
-          setValueMode={setValueMode}
-          onInspect={inspectCombo}
-          onExplore={exploreCombo}
-          onSubcompare={(agent, language) => void subcompare(agent, language)}
-        />
+      {tab === "overview" && (
+        <ConfigurationOverview key={comparisonId} comparisonId={comparisonId} revision={revision}
+          onAdded={() => refreshMembership((current) => current + 1)} />
       )}
       {tab === "explore" && report && (
         <ExplorePanel

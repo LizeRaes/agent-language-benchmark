@@ -16,13 +16,17 @@ final class SkillUsage {
     private static final Pattern SHELL_WRAPPER = Pattern.compile("^(?:\\S*/)?(?:bash|zsh|sh)\\s+-[a-z]*c\\s+['\"]");
 
     private final JsonMapper json;
-    private final String folder;
+    private final List<String> folders;
     private final Set<String> reads = new LinkedHashSet<>();
     private final Set<String> scripts = new LinkedHashSet<>();
 
     SkillUsage(JsonMapper json, String skill) {
+        this(json, List.of(skill));
+    }
+
+    SkillUsage(JsonMapper json, List<String> skills) {
         this.json = json;
-        this.folder = ".agents/skills/" + skill + "/";
+        this.folders = skills.stream().map(skill -> ".agents/skills/" + skill + "/").toList();
     }
 
     synchronized void observe(String line) {
@@ -33,9 +37,11 @@ final class SkillUsage {
             String id = item.path("id").asString("");
             if (id.isBlank() || !"command_execution".equals(item.path("type").asString(""))
                     || item.path("exit_code").asInt(-1) != 0 || reads.contains(id) || scripts.contains(id)) return;
-            Action action = action(item.path("command").asString(""), folder);
-            if (action.read()) reads.add(id);
-            if (action.script()) scripts.add(id);
+            for (String folder : folders) {
+                Action action = action(item.path("command").asString(""), folder);
+                if (action.read()) reads.add(id);
+                if (action.script()) scripts.add(id);
+            }
         } catch (RuntimeException malformedEvent) {
             // Non-JSON CLI output is not invocation evidence.
         }

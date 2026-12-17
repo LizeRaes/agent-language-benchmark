@@ -76,12 +76,7 @@ public class GitSkillImport {
             temp = Files.createTempDirectory(directory, ".import-");
             Path git = Files.createDirectory(temp.resolve("repository"));
             Path output = temp.resolve("git-output");
-            git(git, output, "init", "--bare", "--quiet");
-            git(git, output, "fetch", "--no-tags", "--depth=1", "--quiet", "--", url.toASCIIString(), requestedRef);
-            String commit = git(git, output, "rev-parse", "FETCH_HEAD^{commit}").strip();
-            if (!commit.matches("[a-f0-9]{40}|[a-f0-9]{64}")) {
-                throw new IllegalStateException("Git did not return a full commit hash");
-            }
+            String commit = fetch(git, output, url.toASCIIString(), requestedRef);
             String relative = requestedPath.isBlank() ? discoverSkill(git, output, commit) : requestedPath;
             String source = url.toASCIIString() + "\n" + relative;
             if (!rulesPath.isBlank()) source += "\n" + rulesPath;
@@ -120,6 +115,29 @@ public class GitSkillImport {
         var source = skill.git();
         if (source == null) throw new IllegalArgumentException("Choose an imported Git skill");
         return importSkill(language, source.repository(), source.ref(), source.path(), source.rulesPath());
+    }
+
+    public String testFetch(LanguageId language, String id) {
+        var source = skills.require(language, id).git();
+        if (source == null) throw new IllegalArgumentException("Choose an imported Git skill");
+        Path temp = null;
+        try {
+            temp = Files.createTempDirectory(directory, ".test-");
+            return fetch(Files.createDirectory(temp.resolve("repository")), temp.resolve("git-output"),
+                    source.repository(), source.ref());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not test access to the Git skill");
+        } finally {
+            workspaces.deleteQuietly(temp);
+        }
+    }
+
+    private String fetch(Path git, Path output, String repository, String ref) throws IOException {
+        git(git, output, "init", "--bare", "--quiet");
+        git(git, output, "fetch", "--no-tags", "--depth=1", "--quiet", "--", repository, ref);
+        String commit = git(git, output, "rev-parse", "FETCH_HEAD^{commit}").strip();
+        if (!commit.matches("[a-f0-9]{40}|[a-f0-9]{64}")) throw new IllegalStateException("Git did not return a full commit hash");
+        return commit;
     }
 
     public synchronized void remove(LanguageId language, String id) {

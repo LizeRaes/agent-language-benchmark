@@ -1,8 +1,11 @@
 package io.github.lizeraes.alb.experiment;
 
 import io.github.lizeraes.alb.catalog.SkillCatalog;
+import io.github.lizeraes.alb.catalog.McpServers;
+import io.github.lizeraes.alb.catalog.ToolingSettings;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
 import io.github.lizeraes.alb.config.AlbProperties;
+import io.github.lizeraes.alb.domain.LanguageId;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
@@ -105,6 +108,37 @@ class ExperimentPlannerTest {
         assertNull(attempts.get(0).skillId());
         assertEquals("virtual-threads", attempts.get(1).skillId());
         assertEquals("Virtual threads", attempts.get(1).skillName());
+    }
+
+    @Test
+    void fullFactorialCrossesSkillAndServerSubsetsIncludingBothBaselines() throws Exception {
+        AlbProperties properties = properties();
+        properties.setDataDir(temp.resolve("data"));
+        properties.setPrivateDir(temp.resolve("private"));
+        properties.setSkillsDir(temp.resolve("skills"));
+        Path java = Files.createDirectories(temp.resolve("skills/java"));
+        Files.writeString(java.resolve("style-a.md"), "# Style A\n");
+        Files.writeString(java.resolve("style-b.md"), "# Style B\n");
+        var json = JsonMapper.builder().build();
+        var tooling = new ToolingSettings(properties, json);
+        tooling.save(LanguageId.JAVA, new ToolingSettings.Language(List.of(), List.of(
+                new ToolingSettings.Server("server-a", "http", null, null, "http://127.0.0.1:8123/mcp", null, List.of(), null, null, null, null),
+                new ToolingSettings.Server("server-b", "http", null, null, "http://127.0.0.1:8124/mcp", null, List.of(), null, null, null, null)
+        ), List.of()));
+        var planner = new ExperimentPlanner(new TaskCatalog(properties, json), new SkillCatalog(properties), null,
+                new McpServers(properties, tooling, json, 8085));
+        var request = new ExperimentRequest(List.of("ledger-from-scratch"), List.of("java"), List.of("codex"),
+                List.of(""), List.of("baseline"), 1, 1, null, null, false, null, null, null,
+                Map.of("java", List.of("style-b", "style-a")), Map.of(), List.of(), null, null, false,
+                Map.of("java", List.of("server-b", "server-a")), true, true);
+        var plan = planner.design(request);
+        assertEquals(16, plan.combinations());
+        assertEquals(16, plan.attempts().size());
+        assertTrue(plan.attempts().stream().anyMatch(attempt -> attempt.skillId() == null && attempt.mcpServers().isEmpty()));
+        var both = plan.attempts().stream().filter(attempt -> "style-a+style-b".equals(attempt.skillId())
+                && "server-a + server-b".equals(attempt.mcpName())).findFirst().orElseThrow();
+        assertEquals(2, both.withAttemptNumber(2).mcpServers().size());
+        assertEquals("style-a+style-b", both.withAttemptNumber(2).skillId());
     }
 
     private ExperimentPlanner planner(AlbProperties properties) {

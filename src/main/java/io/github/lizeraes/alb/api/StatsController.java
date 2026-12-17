@@ -84,7 +84,8 @@ public class StatsController {
                 .stream()
                 .filter(StatsController::countable)
                 .toList();
-        List<Map<String, Object>> metrics = repository.allMetrics();
+        List<Map<String, Object>> metrics = comparisonId == null || comparisonId.isBlank()
+                ? repository.allMetrics() : repository.comparisonMetrics(comparisonId);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("experimentId", experimentId);
         body.put("sampleSize", runs.size());

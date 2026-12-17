@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import EstimateSummary, { type WorkEstimate } from "../components/EstimateSummary";
 import { postJson } from "../api";
 import ExperimentContext, { type ContextSummary } from "../components/ExperimentContext";
 import { useBatchCatalog } from "../components/useBatchCatalog";
@@ -7,6 +8,7 @@ import BatchFields, { initialLaunchFields, launchMatrix } from "./BatchFields";
 import styles from "./SetupPage.module.css";
 
 type Preview = {
+  estimate?: WorkEstimate;
   plannedAttempts: number;
   validCombinations: number;
   excludedOptions: number;
@@ -85,6 +87,7 @@ export default function SetupPage() {
           </details>}
         </section>
         <div className={styles.actions}>
+          {result?.estimate && result.plannedAttempts > 0 && <EstimateSummary estimate={result.estimate} />}
           {result && <span className={styles.hint}>
             {result.validCombinations} {result.validCombinations === 1 ? "combination" : "combinations"} × {result.repetitions}{" "}
             {result.repetitions === 1 ? "repetition" : "repetitions"}

@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Component
 public class ExperimentPlanner {
@@ -49,6 +50,8 @@ public class ExperimentPlanner {
     private record Combination(Map<String, Object> values, String exclusion) {}
 
     private record Dimension(String id, Function<Map<String, Object>, List<Option>> choices) {}
+    private record SkillSet(List<LanguageSkill> skills) {}
+    private record McpSet(List<McpServers.Binding> servers) {}
 
     public List<PlannedAttempt> plan(ExperimentRequest request) {
         return design(request).attempts();
@@ -62,7 +65,9 @@ public class ExperimentPlanner {
         List<LanguageId> languages = selectLanguages(request, tasks);
         List<AgentId> selectedAgents = selectAgents(request);
         Map<String, Integer> exclusions = new LinkedHashMap<>();
+        boolean factorial = Boolean.TRUE.equals(request.factorialSkills()) || Boolean.TRUE.equals(request.factorialMcp());
         Map<String, Option> mcpOptions = new LinkedHashMap<>();
+        Map<LanguageId, List<Option>> skillChoices = new LinkedHashMap<>();
         List<Dimension> dimensions = List.of(
                 new Dimension("taskId", row -> tasks.stream().distinct().map(task -> option("taskId", task)).toList()),
                 new Dimension("language", row -> languages.stream().distinct().map(language -> {
@@ -70,7 +75,8 @@ public class ExperimentPlanner {
                     return task.languages().containsKey(language) ? option("language", language)
                             : new Option(Map.of("language", language), "Task does not support " + language.displayName());
                 }).toList()),
-                new Dimension("skillId", row -> skillOptions(request, (LanguageId) row.get("language"))),
+                new Dimension("skillId", row -> skillChoices.computeIfAbsent((LanguageId) row.get("language"),
+                        language -> skillOptions(request, language))),
                 new Dimension("agent", row -> selectedAgents.stream().distinct().map(agent -> option("agent", agent)).toList()),
                 new Dimension("mcp", row -> mcpOptions(request, (LanguageId) row.get("language"), (AgentId) row.get("agent"), mcpOptions)),
                 new Dimension("model", row -> modelOptions(request, (AgentId) row.get("agent"), selectedAgents)),
@@ -89,6 +95,9 @@ public class ExperimentPlanner {
                         exclusion = dimension.id() + ": " + choice.exclusion();
                     }
                     next.add(new Combination(expanded, exclusion));
+                    if (factorial && next.size() > 20_000) {
+                        throw new IllegalArgumentException("Narrow tasks, languages, or interventions to preview a smaller factorial batch.");
+                    }
                 }
             }
             rows = next;
@@ -103,14 +112,19 @@ public class ExperimentPlanner {
             }
             combinations++;
             var values = row.values();
-            LanguageSkill skill = (LanguageSkill) values.get("skillId");
+            List<LanguageSkill> selectedSkills = values.get("skillId") instanceof SkillSet set ? set.skills() : List.of();
+            List<McpServers.Binding> selectedServers = values.get("mcp") instanceof McpSet set ? set.servers() : List.of();
+            String skillId = selectedSkills.isEmpty() ? null : selectedSkills.stream().map(LanguageSkill::id).collect(Collectors.joining("+"));
+            String skillName = selectedSkills.isEmpty() ? null : selectedSkills.stream().map(skills::displayName).collect(Collectors.joining(" + "));
             for (int attempt = 1; attempt <= request.repetitions(); attempt++) {
                 for (boolean optimized : passes) {
+                    if (factorial && attempts.size() == 20_000) {
+                        throw new IllegalArgumentException("Narrow tasks or interventions, or reduce repetitions for a smaller factorial batch.");
+                    }
                     attempts.add(new PlannedAttempt(((TaskDefinition) values.get("taskId")).id(),
                             (LanguageId) values.get("language"), (AgentId) values.get("agent"),
                             (String) values.get("model"), (ToolingProfile) values.get("toolingProfile"),
-                            attempt, optimized, skill == null ? null : skill.id(), skill == null ? null : skills.displayName(skill),
-                            (McpServers.Binding) values.get("mcp")));
+                            attempt, optimized, skillId, skillName, selectedServers));
                 }
             }
         }
@@ -118,14 +132,16 @@ public class ExperimentPlanner {
     }
 
     private List<Option> skillOptions(ExperimentRequest request, LanguageId language) {
+        boolean factorial = Boolean.TRUE.equals(request.factorialSkills());
         List<String> selected = request.languageSkills().get(language.id());
-        if (selected == null) {
+        if (selected == null || factorial && selected.isEmpty()) {
             return List.of(new Option(Map.of(), null));
         }
         if (selected.isEmpty()) {
             return List.of(excluded("Choose a skill or the baseline for " + language.displayName()));
         }
         List<Option> options = new ArrayList<>();
+        List<LanguageSkill> available = new ArrayList<>();
         for (String id : new LinkedHashSet<>(selected)) {
             if (SkillLabels.isWithout(id)) {
                 if (options.stream().noneMatch(option -> option.exclusion() == null && option.values().isEmpty())) {
@@ -133,30 +149,70 @@ public class ExperimentPlanner {
                 }
             } else {
                 try {
-                    options.add(option("skillId", skills.require(language, id)));
+                    LanguageSkill skill = skills.require(language, id);
+                    available.add(skill);
+                    if (!factorial) options.add(option("skillId", new SkillSet(List.of(skill))));
                 } catch (IllegalArgumentException ex) {
                     options.add(excluded("Skill is unavailable for " + language.displayName()));
                 }
+            }
+        }
+        if (factorial) {
+            options.removeIf(option -> option.exclusion() == null);
+            for (var subset : subsets(available.stream().sorted(java.util.Comparator.comparing(LanguageSkill::id)).toList())) {
+                boolean duplicateFolder = subset.stream().map(LanguageSkill::workspaceDirectory).distinct().count() != subset.size();
+                boolean duplicateName = subset.stream().map(LanguageSkill::invocationName).distinct().count() != subset.size();
+                var rules = subset.stream().filter(skill -> skill.git() != null && skill.git().rulesPath() != null
+                        && !skill.git().rulesPath().isBlank()).map(skill -> java.nio.file.Path.of(skill.git().rulesPath()).getFileName()).toList();
+                options.add(duplicateFolder || duplicateName || rules.stream().distinct().count() != rules.size()
+                        ? excluded("Selected skills have conflicting names or rules filenames")
+                        : option("skillId", new SkillSet(subset)));
             }
         }
         return options;
     }
 
     private List<Option> mcpOptions(ExperimentRequest request, LanguageId language, AgentId agent, Map<String, Option> resolved) {
+        boolean factorial = Boolean.TRUE.equals(request.factorialMcp());
         List<String> selected = request.languageMcp().get(language.id());
-        if (selected == null) return List.of(new Option(Map.of(), null));
+        if (selected == null || factorial && selected.isEmpty()) return List.of(new Option(Map.of(), null));
         if (selected.isEmpty()) return List.of(excluded("Choose an MCP server or Without MCP"));
-        return selected.stream().distinct().map(name -> {
+        List<Option> options = selected.stream().distinct().map(name -> {
             if (name.isBlank()) return new Option(Map.of(), null);
             if (agent != AgentId.CODEX || mcp == null) return excluded("MCP is available with Codex CLI");
             return resolved.computeIfAbsent(language.id() + "\n" + name, key -> {
                 try {
-                    return option("mcp", mcp.resolve(language, name));
+                    return option("mcp", new McpSet(List.of(mcp.resolve(language, name))));
                 } catch (IllegalArgumentException | IllegalStateException failure) {
                     return excluded(failure.getMessage());
                 }
             });
         }).toList();
+        if (!factorial) return options;
+        var available = options.stream().map(option -> option.values().get("mcp")).filter(McpSet.class::isInstance)
+                .map(McpSet.class::cast).flatMap(set -> set.servers().stream())
+                .sorted(java.util.Comparator.comparing(McpServers.Binding::name)).toList();
+        var result = new ArrayList<>(options.stream().filter(option -> option.exclusion() != null).toList());
+        for (var subset : subsets(available)) {
+            result.add(subset.stream().map(McpServers.Binding::codexId).distinct().count() == subset.size()
+                    ? option("mcp", new McpSet(subset)) : excluded("Selected MCP servers have conflicting Codex names"));
+        }
+        return result;
+    }
+
+    private static <T> List<List<T>> subsets(List<T> selected) {
+        if (selected.size() > 8) throw new IllegalArgumentException("Select at most eight interventions per language for a factorial sweep.");
+        List<List<T>> combinations = new ArrayList<>();
+        combinations.add(List.of());
+        for (T item : selected) {
+            int current = combinations.size();
+            for (int index = 0; index < current; index++) {
+                var next = new ArrayList<>(combinations.get(index));
+                next.add(item);
+                combinations.add(List.copyOf(next));
+            }
+        }
+        return combinations;
     }
 
     private List<Option> modelOptions(ExperimentRequest request, AgentId agent, List<AgentId> selectedAgents) {

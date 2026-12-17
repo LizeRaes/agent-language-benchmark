@@ -11,6 +11,7 @@ import io.github.lizeraes.alb.experiment.ExperimentService;
 import io.github.lizeraes.alb.experiment.LiveProgressService;
 import io.github.lizeraes.alb.experiment.RunViews;
 import io.github.lizeraes.alb.analysis.TokenTelemetryReprocessor;
+import io.github.lizeraes.alb.analysis.SpendEstimator;
 import io.github.lizeraes.alb.experiment.RunOrchestrator;
 import io.github.lizeraes.alb.persistence.RunRepository;
 import org.springframework.http.HttpHeaders;
@@ -44,6 +45,7 @@ public class RunController {
     private final ExperimentService experiments;
     private final TokenTelemetryReprocessor tokenReprocessor;
     private final JsonMapper jsonMapper;
+    private final SpendEstimator spend;
 
     public RunController(
             RunRepository repository,
@@ -53,7 +55,8 @@ public class RunController {
             ArtifactStore artifacts,
             ExperimentService experiments,
             TokenTelemetryReprocessor tokenReprocessor,
-            JsonMapper jsonMapper
+            JsonMapper jsonMapper,
+            SpendEstimator spend
     ) {
         this.repository = repository;
         this.orchestrator = orchestrator;
@@ -63,6 +66,7 @@ public class RunController {
         this.experiments = experiments;
         this.tokenReprocessor = tokenReprocessor;
         this.jsonMapper = jsonMapper;
+        this.spend = spend;
     }
 
     @GetMapping
@@ -116,7 +120,9 @@ public class RunController {
         body.put("timeline", timeline);
         body.put("finalMessage", live.extractFinalMessage(payloads));
         body.put("artifacts", RunViews.artifacts(repository.artifactsFor(id)));
-        body.put("live", live.snapshot(id, run));
+        var progress = live.snapshot(id, run);
+        body.put("live", progress);
+        body.put("spendEstimate", spend.ledger().run(id, progress));
         return body;
     }
 

@@ -13,6 +13,8 @@ export type Matrix = {
   toolingProfiles: string[];
   languageSkills: Record<string, string[]>;
   languageMcp?: Record<string, string[]>;
+  factorialSkills?: boolean;
+  factorialMcp?: boolean;
   agentModels: Record<string, string[]>;
   repetitions: number;
   concurrency: number;

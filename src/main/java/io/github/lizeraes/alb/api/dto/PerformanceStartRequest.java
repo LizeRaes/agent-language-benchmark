@@ -10,6 +10,7 @@ public record PerformanceStartRequest(
         String comparisonId,
         List<String> runIds,
         List<String> batchIds,
-        PerformanceSettings performance
+        PerformanceSettings performance,
+        Integer targetMeasurements
 ) {
 }

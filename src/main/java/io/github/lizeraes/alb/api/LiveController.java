@@ -19,7 +19,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/live")
@@ -53,10 +52,8 @@ public class LiveController {
         String launchId = firstNonBlank(batchId, experimentId);
         boolean scoped = launchId != null || (comparisonId != null && !comparisonId.isBlank());
         List<Map<String, Object>> runs = repository.listRuns(launchId, null, null, null, null, null, scoped, comparisonId);
-        Map<String, Map<String, Object>> spendRows = new LinkedHashMap<>();
-        for (Map<String, Object> row : repository.spendInputs(launchId)) {
-            spendRows.put(String.valueOf(row.get("run_id")), row);
-        }
+        var ledger = spend.ledger();
+        var estimates = new ArrayList<SpendEstimator.RunEstimate>();
         Instant cutoff = Instant.now().minusSeconds(30 * 60);
         List<Map<String, Object>> cards = new ArrayList<>();
         var toolingOptions = tooling.options();
@@ -117,17 +114,20 @@ public class LiveController {
             card.put("agent", run.get("agent"));
             card.put("attempt", run.get("attempt_number"));
             card.put("error", run.get("error"));
-            Map<String, Object> spendRow = spendRows.get(String.valueOf(run.get("id")));
-            if (spendRow != null) {
+            String runId = String.valueOf(run.get("id"));
+            Map<String, Object> spendRow = ledger.input(runId);
+            if (!spendRow.isEmpty()) {
                 run.put("live_input_tokens", spendRow.get("input_tokens"));
                 run.put("live_output_tokens", spendRow.get("output_tokens"));
                 run.put("live_cached_tokens", spendRow.get("cached_tokens"));
-                if (spendRow.get("model") != null) {
-                    run.put("model_snapshot", spendRow.get("model"));
-                }
             }
-            spend.resolveModel(run);
-            card.putAll(live.snapshot(String.valueOf(run.get("id")), run));
+            card.putAll(live.snapshot(runId, run));
+            var estimate = ledger.run(runId, card);
+            card.put("estimatedCostUsd", estimate.spentUsd());
+            card.put("estimatedTotalCostUsd", estimate.total().costUsd());
+            card.put("estimatedAgentSeconds", estimate.total().agentSeconds());
+            card.put("estimateMethod", estimate.method());
+            estimates.add(estimate);
             if (isActive) {
                 active++;
             }
@@ -138,14 +138,6 @@ public class LiveController {
             }
             cards.add(card);
         }
-        List<Optional<Double>> estimates = new ArrayList<>();
-        for (Map<String, Object> card : cards) {
-            Object value = card.get("estimatedCostUsd");
-            estimates.add(value instanceof Number number
-                    ? Optional.of(number.doubleValue())
-                    : Optional.empty());
-        }
-        SpendEstimator.BatchSpend spend = SpendEstimator.fromRunEstimates(estimates);
         cards.sort((a, b) -> {
             if (scoped) {
                 int aN = asInt(a.get("batchRunNumber"));
@@ -171,11 +163,7 @@ public class LiveController {
         body.put("staleCount", stale);
         body.put("completedCount", completed);
         body.put("totalCount", cards.size());
-        if (scoped && launchId != null) {
-            SpendEstimator.attach(body, this.spend.forExperiment(launchId));
-        } else {
-            SpendEstimator.attach(body, spend);
-        }
+        SpendEstimator.attach(body, SpendEstimator.summarize(estimates));
         body.put("runs", cards);
         return body;
     }

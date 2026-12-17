@@ -39,7 +39,7 @@ public class PerformanceController {
     @PostMapping
     public Map<String, Object> start(@RequestBody(required = false) PerformanceStartRequest body) {
         PerformanceStartRequest request = body == null
-                ? new PerformanceStartRequest(null, null, null, List.of(), List.of(), PerformanceSettings.defaults())
+                ? new PerformanceStartRequest(null, null, null, List.of(), List.of(), PerformanceSettings.defaults(), null)
                 : body;
         List<String> batchIds = new ArrayList<>();
         if (request.batchId() != null && !request.batchId().isBlank()) {
@@ -52,7 +52,7 @@ public class PerformanceController {
         if (ids.isEmpty()) {
             throw new IllegalArgumentException("Select a run, batch, or comparison with stored code.");
         }
-        return performance.start(ids, request.performance());
+        return performance.start(ids, request.performance(), request.targetMeasurements());
     }
 
     @GetMapping("/jobs/{id}")

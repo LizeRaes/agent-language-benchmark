@@ -132,6 +132,7 @@ public class ExperimentService {
         response.put("reusedRuns", reused.size());
         response.put("context", ExperimentParameters.context(all));
         response.put("concurrency", request.concurrency());
+        response.put("estimate", spend.forecast(plan.attempts()));
         response.put("timeout", timeout(request).toString());
         return response;
     }
@@ -150,8 +151,12 @@ public class ExperimentService {
         values.put("skillId", attempt.skillName() == null ? attempt.skillId() : attempt.skillName());
         values.put("skillState", attempt.skillId() == null ? "disabled" : "recorded");
         values.put("toolingProfile", attempt.toolingProfile().id());
-        values.put("mcp", attempt.mcp() == null ? "Without MCP" : attempt.mcp().name());
+        values.put("mcp", mcpLabel(attempt));
         return values;
+    }
+
+    String mcpLabel(PlannedAttempt attempt) {
+        return attempt.mcpServers().isEmpty() ? "Without MCP" : orchestrator.mcpDisplayName(attempt);
     }
 
     private Map<AgentId, Map<String, String>> snapshots(List<PlannedAttempt> attempts) {
@@ -697,7 +702,8 @@ public class ExperimentService {
                     node.path("researchQuestion").asString(null),
                     node.path("hypothesis").asString(null),
                     node.path("reuseOnly").asBoolean(false),
-                    stringListMap(node.get("languageMcp"))
+                    stringListMap(node.get("languageMcp")),
+                    node.path("factorialSkills").asBoolean(false), node.path("factorialMcp").asBoolean(false)
             );
         } catch (Exception e) {
             return null;

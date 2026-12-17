@@ -2,6 +2,8 @@ import { type RunRow } from "../../api";
 import type { ContextSummary } from "../../components/ExperimentContext";
 import type { LaunchFields } from "../BatchFields";
 import type { Matrix } from "../../components/BatchParameters";
+import type { WorkEstimate } from "../../components/EstimateSummary";
+import type { AnalysisSettings } from "../../comparison/overview";
 
 export type Sources = { manual: string[]; batches: Record<string, string[]>; excluded: string[]; matching?: string[] };
 export type Configuration = { id: string; labels: Record<string, string>; parameters: Record<string, unknown> };
@@ -9,14 +11,15 @@ export type Plan = {
   request: Matrix; taskTypes: string[]; version: string; configurations: Configuration[]; unsupported: Record<string, number>; context?: ContextSummary;
 };
 export type Editor = { fields: LaunchFields; omittedMatches: string[]; omittedMissing: string[] };
-export type Draft = { name: string; notes: string; hypothesis: string; revision: number; sources: Sources; plan: Plan | null; editor?: Editor };
+export type Draft = { name: string; notes: string; hypothesis: string; revision: number; sources: Sources; plan: Plan | null;
+  editor?: Editor; analysis?: AnalysisSettings };
 export type Saved = { id: string; draft: Draft };
 export type Evidence = { id: string; fit: string; status: string; eligible: boolean; pending: boolean; reason: string };
 export type CoverageRow = {
   configuration: Configuration; selected: string[]; available: string[]; pending: string[]; contextDifferences: string[];
   remaining: number; toLaunch: number; status: "Complete" | "Pending" | "Partial" | "Missing"; blocker: string;
 };
-export type Coverage = { rows: CoverageRow[]; evidence: Evidence[] };
+export type Coverage = { rows: CoverageRow[]; evidence: Evidence[]; estimates?: Record<string, WorkEstimate> };
 export type BatchPreview = { all: string[]; matching: string[]; outside: number; unknown: number; pending: number; ineligible: number };
 export type ReviewOptions = { configurationIds: string[] | null; reuse: boolean; chosen: string[] | null; extra: number | null };
 export type Review = {

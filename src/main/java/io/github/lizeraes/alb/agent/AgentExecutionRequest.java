@@ -6,6 +6,7 @@ import io.github.lizeraes.alb.domain.ToolingProfile;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -22,10 +23,11 @@ public record AgentExecutionRequest(
         Duration timeout,
         Consumer<String> eventSink,
         Map<String, String> settings,
-        McpServers.Binding mcp
+        List<McpServers.Binding> mcpServers
 ) {
     public AgentExecutionRequest {
         settings = settings == null ? Map.of() : Map.copyOf(settings);
+        mcpServers = mcpServers == null ? List.of() : List.copyOf(mcpServers);
     }
 
     public String setting(String key, String fallback) {

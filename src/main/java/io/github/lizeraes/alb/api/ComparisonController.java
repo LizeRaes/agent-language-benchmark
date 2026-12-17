@@ -2,6 +2,7 @@ package io.github.lizeraes.alb.api;
 
 import io.github.lizeraes.alb.analysis.comparison.ComparisonAnalysisService;
 import io.github.lizeraes.alb.analysis.comparison.ComparisonQuery;
+import io.github.lizeraes.alb.analysis.comparison.ComparisonOverview;
 import io.github.lizeraes.alb.analysis.comparison.ComparisonReport;
 import io.github.lizeraes.alb.api.dto.RunGroupRequest;
 import io.github.lizeraes.alb.experiment.ExperimentService;
@@ -21,10 +22,12 @@ public class ComparisonController {
 
     private final ExperimentService experiments;
     private final ComparisonAnalysisService analysis;
+    private final ComparisonOverview overview;
 
-    public ComparisonController(ExperimentService experiments, ComparisonAnalysisService analysis) {
+    public ComparisonController(ExperimentService experiments, ComparisonAnalysisService analysis, ComparisonOverview overview) {
         this.experiments = experiments;
         this.analysis = analysis;
+        this.overview = overview;
     }
 
     @PostMapping
@@ -55,6 +58,11 @@ public class ComparisonController {
     @GetMapping("/{id}")
     public Map<String, Object> one(@PathVariable String id) {
         return experiments.getComparison(id);
+    }
+
+    @GetMapping("/{id}/overview")
+    public ComparisonOverview.Report overview(@PathVariable String id) {
+        return overview.read(id);
     }
 
     @GetMapping("/analyze/catalog")

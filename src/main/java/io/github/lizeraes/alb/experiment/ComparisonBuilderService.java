@@ -1,6 +1,8 @@
 package io.github.lizeraes.alb.experiment;
 
 import io.github.lizeraes.alb.agent.AgentRegistry;
+import io.github.lizeraes.alb.analysis.SpendEstimator;
+import io.github.lizeraes.alb.analysis.comparison.OverviewSettings;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
 import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.domain.AgentId;
@@ -37,10 +39,11 @@ public class ComparisonBuilderService {
     private final EnvironmentManifest environment;
     private final JsonMapper json;
     private final TransactionTemplate transactions;
+    private final SpendEstimator spend;
 
     public ComparisonBuilderService(RunRepository runs, ExperimentDesignService designs, ExperimentService experiments,
                                     TaskCatalog tasks, AgentRegistry agents, EnvironmentManifest environment,
-                                    JsonMapper json, PlatformTransactionManager transactions) {
+                                    JsonMapper json, PlatformTransactionManager transactions, SpendEstimator spend) {
         this.runs = runs;
         this.designs = designs;
         this.experiments = experiments;
@@ -49,6 +52,7 @@ public class ComparisonBuilderService {
         this.environment = environment;
         this.json = json;
         this.transactions = new TransactionTemplate(transactions);
+        this.spend = spend;
     }
 
     public record Sources(List<String> manual, Map<String, List<String>> batches, List<String> excluded, List<String> matching) {
@@ -84,9 +88,10 @@ public class ComparisonBuilderService {
 
     public record Editor(Map<String, Object> fields, List<String> omittedMatches, List<String> omittedMissing) {}
 
-    public record Draft(String name, String notes, String hypothesis, long revision, Sources sources, Plan plan, Editor editor) {
+    public record Draft(String name, String notes, String hypothesis, long revision, Sources sources, Plan plan, Editor editor,
+                        OverviewSettings analysis) {
         public Draft(String name, String notes, String hypothesis, long revision, Sources sources, Plan plan) {
-            this(name, notes, hypothesis, revision, sources, plan, null);
+            this(name, notes, hypothesis, revision, sources, plan, null, null);
         }
 
         public Draft {
@@ -101,7 +106,7 @@ public class ComparisonBuilderService {
                               List<String> pending, List<String> contextDifferences, int remaining, int toLaunch,
                               String status, String blocker) {}
 
-    public record Coverage(List<CoverageRow> rows, List<Evidence> evidence) {}
+    public record Coverage(List<CoverageRow> rows, List<Evidence> evidence, Map<String, SpendEstimator.Estimate> estimates) {}
     public record BatchPreview(List<String> all, List<String> matching, int outside, int unknown, int pending, int ineligible) {}
     public record Options(List<String> configurationIds, boolean reuse, List<String> chosen, Integer extra) {}
     public record ReviewRow(Configuration configuration, List<String> candidates, List<String> reuse,
@@ -145,7 +150,7 @@ public class ComparisonBuilderService {
                     .forEach(manual::add);
             return new Stored(new Draft(name, notes, draft.hypothesis(), draft.revision(),
                     new Sources(manual, draft.sources().batches(), draft.sources().excluded(), draft.sources().matching()),
-                    draft.plan(), draft.editor()), state.receipts());
+                    draft.plan(), draft.editor(), draft.analysis()), state.receipts());
         }
 
         var legacy = designs.load(id).selection();
@@ -187,7 +192,7 @@ public class ComparisonBuilderService {
             }
             Sources sources = validatedSources(draft.sources(), previous);
             var next = new Draft(draft.name().strip(), draft.notes(), draft.hypothesis(), draft.revision() + 1,
-                    sources, plan, draft.editor());
+                    sources, plan, draft.editor(), draft.analysis());
             persist(resolved, new Stored(next, previous == null ? Map.of() : previous.receipts()), id == null);
         });
         return load(resolved);
@@ -259,7 +264,7 @@ public class ComparisonBuilderService {
             labels.put("Model", (String) parameters.get("model"));
             labels.put("Skill", attempt.skillId() == null ? "Without a skill" : attempt.skillName() + " · " + attempt.skillId());
             labels.put("Tooling profile", attempt.toolingProfile().id());
-            if (attempt.mcp() != null) labels.put("MCP", attempt.mcp().name());
+            if (!attempt.mcpServers().isEmpty()) labels.put("MCP", experiments.mcpLabel(attempt));
             labels.put("Performance track", attempt.agentOptimized() ? "Agent optimized" : "Out of the box");
             configurations.putIfAbsent(key, new Configuration(key, labels, parameters));
             attempts.putIfAbsent(key, attempt);
@@ -312,7 +317,7 @@ public class ComparisonBuilderService {
         boolean usableFailure = "failed".equals(status) && !"infrastructure".equals(row.get("failure_kind"))
                 && (row.get("build_success") != null || Set.of("test_failure", "build_failure")
                         .contains(Objects.toString(row.get("failure_category"), "")));
-        boolean eligible = !archived && ("succeeded".equals(status) || usableFailure);
+        boolean eligible = !archived && !RunViews.timedOut(row) && ("succeeded".equals(status) || usableFailure);
         boolean pending = !archived && ACTIVE.contains(status);
         var parameters = RunViews.configuration(row, json);
         String runtime = runtimeKey(Objects.toString(row.get("language"), ""));
@@ -368,8 +373,21 @@ public class ComparisonBuilderService {
         return new Evidence(run.id(), label, run.status(), run.available(), run.pending(), reason);
     }
 
+    public boolean matchesRecordedPlan(Plan plan, Map<String, Object> row) {
+        if (plan == null) return false;
+        Recorded run = recorded(row);
+        return run.available() && plan.configurations().stream().anyMatch(configuration ->
+                matchesSelection(configuration.parameters(), run.parameters())
+                        && ExperimentDesignService.match(configuration.parameters(), run.parameters()) == Match.EXACT);
+    }
+
     public Coverage coverage(Draft draft) {
-        return coverage(draft, dataset(), null);
+        Coverage coverage = coverage(draft, dataset(), null);
+        if (coverage.rows().isEmpty()) return coverage;
+        var ledger = spend.ledger();
+        var estimates = new LinkedHashMap<String, SpendEstimator.Estimate>();
+        coverage.rows().forEach(row -> estimates.put(row.configuration().id(), ledger.forecast(row.configuration().parameters())));
+        return new Coverage(coverage.rows(), coverage.evidence(), estimates);
     }
 
     private Coverage coverage(Draft draft, List<Recorded> records, Resolved resolved) {
@@ -378,7 +396,7 @@ public class ComparisonBuilderService {
         Plan plan = draft.plan();
         List<Evidence> evidence = records.stream().filter(run -> selected.contains(run.id()) || excluded.contains(run.id()))
                 .map(run -> evidence(plan, run)).toList();
-        if (plan == null) return new Coverage(List.of(), evidence);
+        if (plan == null) return new Coverage(List.of(), evidence, Map.of());
         Map<AgentId, String> blockers = new LinkedHashMap<>();
         Set<String> current = new LinkedHashSet<>();
         if (resolved != null) {
@@ -419,7 +437,7 @@ public class ComparisonBuilderService {
             rows.add(new CoverageRow(configuration, counted, available, pending, contextDifferences, remaining,
                     Math.max(0, remaining - available.size()), status, blocker));
         }
-        return new Coverage(rows, evidence);
+        return new Coverage(rows, evidence, Map.of());
     }
 
     private List<String> batchMembers(String id) {
@@ -526,8 +544,7 @@ public class ComparisonBuilderService {
             if (row.queued() == 0) continue;
             PlannedAttempt source = resolved.attempts().get(row.configuration().id());
             for (int repeat = 1; repeat <= row.queued(); repeat++) {
-                attempts.add(new PlannedAttempt(source.taskId(), source.language(), source.agent(), source.model(),
-                        source.toolingProfile(), repeat, source.agentOptimized(), source.skillId(), source.skillName(), source.mcp()));
+                attempts.add(source.withAttemptNumber(repeat));
             }
         }
         // Check the database again while holding the same transaction that writes the membership and queued runs.
@@ -570,6 +587,6 @@ public class ComparisonBuilderService {
         receipts.put(requestId, new Receipt(review.token(), batchId, review.reuseCount(), review.queueCount(),
                 review.rows().stream().flatMap(row -> row.reuse().stream()).toList(), quantities));
         persist(id, new Stored(new Draft(draft.name(), draft.notes(), draft.hypothesis(),
-                draft.revision() + 1, sources, draft.plan(), draft.editor()), receipts), false);
+                draft.revision() + 1, sources, draft.plan(), draft.editor(), draft.analysis()), receipts), false);
     }
 }

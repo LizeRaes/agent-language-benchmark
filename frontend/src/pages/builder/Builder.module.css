@@ -26,6 +26,14 @@
 .page summary, .dialog summary { cursor: pointer; }
 .fields, .axis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .details .fields { margin-top: 12px; }
+.analysisSetup { border-top: 1px solid var(--line); padding-top: 12px; scroll-margin-top: 12px; }
+.analysisSetup h2 { margin: 0; }
+.analysisFields { display: grid; gap: 14px; padding: 12px 0 0; border: 0; margin: 0; min-width: 0; }
+.analysisFields h3 { margin: 0 0 6px; }
+.analysisOptions { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 8px 0; }
+.analysisOptions > label, .analysisFields .analysisToggle { flex-direction: row; align-items: center; gap: 6px; }
+.analysisFields .analysisToggle { margin-bottom: 8px; }
+.versionPooling { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 16px; margin: 0; align-items: baseline; }
 .summary dt { color: var(--muted); font-weight: 650; }
 .summary dd { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0; }

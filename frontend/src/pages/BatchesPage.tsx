@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { formatAgentTime } from "../components/EstimateSummary";
 import BatchOriginTag from "../components/BatchOriginTag";
 import ExperimentContext from "../components/ExperimentContext";
 import { batchTitle, comparisonTitle, formatUsd, getJson, postJson, runLabel, statusLabel, type ExperimentRow } from "../api";
@@ -253,7 +254,9 @@ export default function BatchesPage() {
                 <td>{Number(batch.successes ?? 0)}</td>
                 <td>
                   {formatUsd(batch.estimatedCostUsd)}
-                  {batch.unpricedRuns ? <div className="split">{batch.unpricedRuns} unpriced</div> : null}
+                  {batch.estimatedTotalCostUsd != null && <div className="split">
+                    {formatUsd(batch.estimatedTotalCostUsd)} est. total · {formatAgentTime(batch.estimatedAgentSeconds)} agent time
+                  </div>}
                 </td>
                 <td className="note-cell">{batch.description || batch.summary}</td>
               </tr>

@@ -270,20 +270,23 @@ public class RunRepository {
                 .listOfRows();
     }
 
-    public List<Map<String, Object>> spendInputs(String experimentId) {
-        return spendInputs(experimentId, null);
-    }
-
-    public List<Map<String, Object>> spendInputsSince(Instant start) {
-        return spendInputs(null, start);
-    }
-
-    private List<Map<String, Object>> spendInputs(String experimentId, Instant since) {
-        StringBuilder sql = new StringBuilder("""
+    public List<Map<String, Object>> spendInputs() {
+        return jdbc.sql("""
                 SELECT r.experiment_id AS experiment_id,
                        r.id AS run_id,
-                       r.agent AS agent,
+                       r.task_id, r.category, r.agent, r.skill_id, r.config_json,
+                       r.status, r.archived, r.created_at, r.started_at, r.finished_at,
+                       r.agent_started_at, r.agent_ended_at, r.last_event_at,
+                       CASE WHEN r.status IN ('cancelled', 'timed_out', 'paused') THEN (
+                           SELECT ev.ts FROM events ev WHERE ev.run_id = r.id AND ev.type = 'cli' AND ev.ts IS NOT NULL
+                           ORDER BY ev.seq DESC LIMIT 1
+                       ) END AS last_cli_at,
                        COALESCE(NULLIF(r.model_snapshot, ''), NULLIF(r.model, '')) AS model,
+                       (SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'cost.provider_reported_usd') AS reported_usd,
+                       (SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'agent.active_ms') AS agent_active_ms,
+                       (SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'agent.wall_clock_ms') AS agent_ms,
+                       (SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.cache_creation') AS cache_creation,
+                       (SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.reasoning') AS reasoning_tokens,
                        MAX(
                            COALESCE((SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.input' LIMIT 1), 0),
                            COALESCE(r.live_input_tokens, 0)
@@ -293,26 +296,12 @@ public class RunRepository {
                            COALESCE(r.live_output_tokens, 0)
                        ) AS output_tokens,
                        MAX(
-                           COALESCE((SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.cached' LIMIT 1), 0),
+                           COALESCE((SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.cache_read'), 0),
+                           COALESCE((SELECT m.value FROM metrics m WHERE m.run_id = r.id AND m.name = 'tokens.cached'), 0),
                            COALESCE(r.live_cached_tokens, 0)
                        ) AS cached_tokens
                 FROM runs r
-                WHERE COALESCE(r.archived, 0) = 0
-                """);
-        Map<String, Object> params = new LinkedHashMap<>();
-        if (experimentId != null && !experimentId.isBlank()) {
-            sql.append(" AND r.experiment_id = :experiment_id");
-            params.put("experiment_id", experimentId);
-        }
-        if (since != null) {
-            sql.append(" AND COALESCE(r.started_at, r.created_at) >= :since");
-            params.put("since", since.toString());
-        }
-        var query = jdbc.sql(sql.toString());
-        for (Map.Entry<String, Object> entry : params.entrySet()) {
-            query = query.param(entry.getKey(), entry.getValue());
-        }
-        return query.query().listOfRows();
+                """).query().listOfRows();
     }
 
     public Optional<Map<String, Object>> findRun(String id) {
@@ -372,7 +361,7 @@ public class RunRepository {
             boolean includeArchived, String comparisonId, boolean includeReused
     ) {
         StringBuilder sql = new StringBuilder("""
-                SELECT r.*, e.batch_number, e.name AS experiment_name
+                SELECT r.*, e.batch_number, e.name AS experiment_name, e.status AS batch_status
                 FROM runs r
                 LEFT JOIN experiments e ON e.id = r.experiment_id
                 WHERE 1=1
@@ -462,6 +451,37 @@ public class RunRepository {
 
     public List<Map<String, Object>> allMetrics() {
         return jdbc.sql("SELECT * FROM metrics").query().listOfRows();
+    }
+
+    public List<Map<String, Object>> comparisonMetrics(String id) {
+        return jdbc.sql("""
+                WITH members AS (SELECT run_id FROM comparison_runs WHERE comparison_id = :id),
+                runtime_sources AS (
+                    SELECT s.run_id, s.id AS measurement_id, m.name, m.value
+                    FROM members JOIN perf_sessions s ON s.run_id = members.run_id
+                        JOIN perf_metrics m ON m.session_id = s.id
+                    WHERE s.status = 'succeeded' AND m.value IS NOT NULL
+                    UNION ALL
+                    SELECT m.run_id, NULL, m.name, m.value
+                    FROM members JOIN metrics m ON m.run_id = members.run_id
+                    WHERE m.value IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM perf_sessions s WHERE s.run_id = m.run_id
+                    )
+                ),
+                per_measurement AS (
+                    SELECT run_id, measurement_id,
+                        CASE WHEN name LIKE 'runtime.%' THEN name
+                             ELSE substr(name, instr(name, '.runtime.') + 1) END AS metric_name,
+                        avg(value) AS value
+                    FROM runtime_sources
+                    WHERE name LIKE 'runtime.%' OR (name LIKE 'track.%' AND instr(name, '.runtime.') > 0)
+                    GROUP BY run_id, measurement_id, metric_name
+                )
+                SELECT m.run_id, m.name, m.value FROM members JOIN metrics m ON m.run_id = members.run_id
+                WHERE m.name NOT LIKE 'runtime.%' AND m.name NOT LIKE 'track.%'
+                UNION ALL
+                SELECT run_id, metric_name, avg(value) FROM per_measurement GROUP BY run_id, metric_name
+                """).param("id", id).query().listOfRows();
     }
 
     public Map<String, Object> overview() {
@@ -717,11 +737,13 @@ public class RunRepository {
 
     public List<Map<String, Object>> coverageRuns(boolean includeArchived) {
         return jdbc.sql("""
-                SELECT id, experiment_id, status, success, failure_category, failure_kind, build_success,
-                       config_json, environment_json, task_id, task_family, task_version, language, agent,
-                       model, skill_id, tooling_profile, archived, created_at
-                FROM runs WHERE :include_archived = 1 OR COALESCE(archived, 0) = 0
-                ORDER BY created_at, id
+                SELECT r.id, r.experiment_id, r.status, r.success, r.failure_category, r.failure_kind, r.build_success,
+                       r.config_json, r.environment_json, r.task_id, r.task_family, r.task_version, r.language, r.agent,
+                       r.model, r.model_snapshot, r.skill_id, r.skill_name, r.tooling_profile, r.archived, r.created_at,
+                       e.batch_number, e.status AS batch_status, r.batch_run_number, r.run_number
+                FROM runs r LEFT JOIN experiments e ON e.id = r.experiment_id
+                WHERE :include_archived = 1 OR COALESCE(r.archived, 0) = 0
+                ORDER BY r.created_at, r.id
                 """).param("include_archived", includeArchived ? 1 : 0).query().listOfRows();
     }
 
@@ -773,6 +795,18 @@ public class RunRepository {
                         """)
                 .params(redactedFields(fields))
                 .update();
+    }
+
+    public List<Map<String, Object>> unfinishedPerfSessions() {
+        return jdbc.sql("SELECT * FROM perf_sessions WHERE status = 'running'").query().listOfRows();
+    }
+
+    public void interruptUnfinishedPerfSessions() {
+        jdbc.sql("""
+                UPDATE perf_sessions
+                SET status = 'interrupted', error = 'Measurement ended without a recorded completion.'
+                WHERE status = 'running'
+                """).update();
     }
 
     public void updatePerfSession(String id, Map<String, Object> fields) {

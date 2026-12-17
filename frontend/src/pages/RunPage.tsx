@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { batchTitle, getJson, postJson, runLabel, statusLabel, type LiveRun } from "../api";
+import { batchTitle, formatUsd, getJson, postJson, runLabel, statusLabel, type LiveRun } from "../api";
+import { type WorkEstimate } from "../components/EstimateSummary";
 import { parseUnifiedDiff, pathParts, type DiffFile } from "../diff";
 import { AgentChip, LanguageChip, ModelChip, TaskChip } from "../tags";
 
@@ -24,6 +25,7 @@ type TimelineEvent = {
 };
 
 type RunDetail = {
+  spendEstimate?: { spentUsd: number; total: WorkEstimate; method: NonNullable<LiveRun["estimateMethod"]> };
   id: string;
   status: string;
   task_id: string;
@@ -161,7 +163,8 @@ export default function RunPage() {
         </span>
         <span className={`chip ${mcpName ? "run-mcp" : "model"}`}>{mcpName ? `MCP: ${mcpName}` : "Without MCP"}</span>
         <AgentChip id={run.agent} label={run.agentLabel} />
-        <ModelChip model={run.modelSnapshot || run.model_snapshot || run.model} />
+        <ModelChip model={run.modelSnapshot || run.model_snapshot ||
+          (!run.model?.trim() || /^(auto|default)$/i.test(run.model.trim()) ? "Model unreported" : run.model)} />
         <span className={`badge ${badge(run.status)}`}>
           {run.status === "invalid" ? "Invalid run" : statusLabel(run.status)}
         </span>
@@ -197,7 +200,7 @@ export default function RunPage() {
         )}
       </section>
 
-      <section className="card diff-card">
+      <section className="card diff-card" key={run.id}>
         <div className="section-head tight">
           <h2>Files changed</h2>
           <span className="caption" style={{ margin: 0 }}>
@@ -211,7 +214,7 @@ export default function RunPage() {
         {parsed.files.slice(0, 3).map((file) => (
           <ChangedFile key={file.path} file={file} startOpen={parsed.files.length === 1} />
         ))}
-        {parsed.files.length > 3 && <details className="more-diff-files" key={run.id}>
+        {parsed.files.length > 3 && <details className="more-diff-files">
           <summary>Show {parsed.files.length - 3} more {parsed.files.length === 4 ? "file" : "files"}</summary>
           {parsed.files.slice(3).map((file) => <ChangedFile key={file.path} file={file} startOpen={false} />)}
         </details>}
@@ -362,6 +365,13 @@ function DevelopmentMetrics({ run, calls, onShowActivity }: { run: RunDetail; ca
       </span>
       <span title="Counts traced skill reads and script calls. Native loads can be absent.">Skill calls: <strong>{hasTrace ? actions : "—"}</strong></span>
       <span title="Counts distinct calls recorded in the Codex trace.">MCP calls: <strong>{hasTrace ? mcpCalls : "—"}</strong></span>
+      {run.spendEstimate && <span title={{
+        reported: "Provider-reported cost", tokens: "Estimated from recorded token usage and published API rates",
+        history: "Estimated from comparable completed runs", elapsed: "Estimated from elapsed agent time and historical cost per second",
+        assumption: "Estimate uses starting assumptions", not_started: "The agent had not started"
+      }[run.spendEstimate.method]}>
+        Est. spend <strong>{formatUsd(run.spendEstimate.spentUsd)}</strong>
+      </span>}
       {calls.length > 0 && <button type="button" className="secondary compact" onClick={onShowActivity}>View tool activity</button>}
     </div>
     {codex && calls.length > 0 && !calls.some((call) => call.tokens) && <p className="caption">Per-call token counts are unavailable in this trace.</p>}
@@ -390,31 +400,47 @@ function ChangedFile({ file, startOpen }: { file: DiffFile; startOpen: boolean }
 }
 
 function FileDiff({ file }: { file: DiffFile }) {
+  const [expanded, setExpanded] = useState(false);
   if (file.binary) {
     return <p className="caption" style={{ padding: "0 18px 12px" }}>Binary file changed.</p>;
   }
   if (file.hunks.length === 0) {
     return <p className="caption" style={{ padding: "0 18px 12px" }}>No line-level changes.</p>;
   }
+  const previewLines = 4;
+  const hiddenLines = file.hunks.reduce((count, hunk) => count + hunk.lines.length, 0) - previewLines;
+  let remaining = expanded ? Infinity : previewLines;
   return (
-    <div className="diff-hunks">
-      {file.hunks.map((hunk) => (
-        <table key={hunk.header} className="diff-table">
-          <thead>
-            <tr><th colSpan={3}>{hunk.header}</th></tr>
-          </thead>
-          <tbody>
-            {hunk.lines.map((line, index) => (
-              <tr key={`${hunk.header}-${index}`} className={`diff-${line.kind}`}>
-                <td className="ln">{line.oldNo ?? ""}</td>
-                <td className="ln">{line.newNo ?? ""}</td>
-                <td className="diff-code"><code>{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}{line.text}</code></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ))}
-    </div>
+    <>
+      <div className="diff-hunks">
+        {file.hunks.map((hunk, hunkIndex) => {
+          if (remaining <= 0) return null;
+          const lines = hunk.lines.slice(0, remaining);
+          remaining -= lines.length;
+          return (
+            <table key={hunkIndex} className="diff-table">
+              <thead>
+                <tr><th colSpan={3}>{hunk.header}</th></tr>
+              </thead>
+              <tbody>
+                {lines.map((line, index) => (
+                  <tr key={index} className={`diff-${line.kind}`}>
+                    <td className="ln">{line.oldNo ?? ""}</td>
+                    <td className="ln">{line.newNo ?? ""}</td>
+                    <td className="diff-code"><code>{line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}{line.text}</code></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          );
+        })}
+      </div>
+      {hiddenLines > 0 && <div className="diff-preview-controls">
+        <button type="button" className="secondary compact" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show fewer lines" : `Show ${hiddenLines} more ${hiddenLines === 1 ? "line" : "lines"}`}
+        </button>
+      </div>}
+    </>
   );
 }
 

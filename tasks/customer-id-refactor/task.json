@@ -2,7 +2,7 @@
   "id": "customer-id-refactor",
   "family": "customer-id-refactor",
   "version": "1.0.0",
-  "category": "feature_extension",
+  "category": "refactoring",
   "title": "Customer identifier domain type",
   "summary": "Replace primitive string customer identifiers with a validated domain type across models, services, stores, and JSON codecs.",
   "evaluatorVersion": "1",

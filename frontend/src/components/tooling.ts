@@ -18,7 +18,7 @@ export type LanguageTooling = { jdkVersions: string[]; mcpServers: McpServer[]; 
 
 export type ToolingOptions = {
   jdkVersions: string[];
-  mcpServers: (Pick<McpServer, "name" | "displayName" | "tools"> & { connectable: boolean })[];
+  mcpServers: (Pick<McpServer, "name" | "displayName" | "tools" | "port"> & { connectable: boolean })[];
   tools: Tool[];
 };
 

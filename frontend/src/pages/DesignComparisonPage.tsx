@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import EstimateSummary, { type WorkEstimate } from "../components/EstimateSummary";
 import { comparisonTitle, getJson, postJson, putJson, type ExperimentRow, type RunRow } from "../api";
 import ExperimentContext, { type ContextSummary } from "../components/ExperimentContext";
 import { useBatchCatalog } from "../components/useBatchCatalog";
 import BatchFields, { initialLaunchFields, launchFieldsFromMatrix, launchMatrix } from "./BatchFields";
 import EvidencePicker, { RunLine, SelectedRuns } from "./builder/EvidencePicker";
+import AnalysisSetup from "./builder/AnalysisSetup";
+import type { AnalysisSettings, OverviewData } from "../comparison/overview";
 import { api, configurationTitle, emptyDraft, selectedIds, type Confirmation, type Coverage, type CoverageRow, type Draft,
   type Editor, type Plan, type Review, type ReviewOptions, type RunIndex, type Saved, type Sources } from "./builder/model";
 import styles from "./builder/Builder.module.css";
 
-type Edit = { name: string; notes: string; hypothesis: string; sources: Sources; editor: Editor };
+type Edit = { name: string; notes: string; hypothesis: string; sources: Sources; editor: Editor; analysis?: AnalysisSettings };
 type History = { current: Edit; before: Edit[]; after: Edit[]; group?: string };
 type SaveState = { saved?: Saved; key: string };
 type LaunchAttempt = { key: string; id: string; options: ReviewOptions; token: string; requestId: string };
@@ -19,6 +22,7 @@ function fromDraft(draft: Draft): Edit {
   return {
     name: draft.name ?? "", notes: draft.notes ?? "", hypothesis: draft.hypothesis ?? "",
     sources: { ...draft.sources, matching: [] },
+    analysis: draft.analysis ?? undefined,
     editor: draft.editor ?? {
       fields: draft.plan ? launchFieldsFromMatrix(draft.plan.request) : initialLaunchFields,
       omittedMatches: [], omittedMissing: []
@@ -45,6 +49,7 @@ function toggle(items: string[], id: string) {
 export default function DesignComparisonPage() {
   const catalog = useBatchCatalog();
   const [params, setParams] = useSearchParams();
+  const { hash } = useLocation();
   const initialId = useRef(params.get("id"));
   const titleRef = useRef<HTMLInputElement>(null);
   const [history, setHistory] = useState<History>(() => ({ current: fromDraft(emptyDraft), before: [], after: [] }));
@@ -55,6 +60,7 @@ export default function DesignComparisonPage() {
   const [comparisons, setComparisons] = useState<ExperimentRow[]>([]);
   const [batches, setBatches] = useState<ExperimentRow[]>([]);
   const [runs, setRuns] = useState<RunIndex>(new Map());
+  const [recorded, setRecorded] = useState<{ id: string; data: OverviewData }>();
   const [basePlan, setBasePlan] = useState<Plan | null>(null);
   const [preview, setPreview] = useState<{ key: string; plan: Plan }>();
   const [coverage, setCoverage] = useState<{ key: string; value: Coverage }>();
@@ -69,6 +75,18 @@ export default function DesignComparisonPage() {
 
   const edit = history.current;
   const id = state.saved?.id ?? "";
+  const membership = state.saved?.draft.sources;
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    getJson<OverviewData>(`/api/comparisons/${id}/overview`).then((data) => {
+      if (active) setRecorded({ id, data });
+    }).catch(() => { if (active) setRecorded(undefined); });
+    return () => { active = false; };
+  }, [id, membership]);
+  useEffect(() => {
+    if (!busy && hash === "#analysis-setup") document.getElementById("analysis-setup")?.scrollIntoView();
+  }, [busy, hash]);
   const matrixKey = previewKey(edit, basePlan);
   const resolved = preview?.key === matrixKey ? preview.plan : undefined;
   const plan = resolved?.configurations.length ? resolved : null;
@@ -86,6 +104,16 @@ export default function DesignComparisonPage() {
   })).filter((row) => row.count > 0);
   const scheduled = missing.filter((row) => !row.blocker && !omittedMissing.has(row.configuration.id));
   const queueCount = scheduled.reduce((total, row) => total + row.count, 0);
+  const projected = scheduled.reduce<WorkEstimate>((total, row) => {
+    const estimate = value?.estimates?.[row.configuration.id];
+    if (!estimate) return total;
+    return {
+      costUsd: total.costUsd + estimate.costUsd * row.count,
+      agentSeconds: total.agentSeconds + estimate.agentSeconds * row.count,
+      assumedCost: total.assumedCost || estimate.assumedCost,
+      assumedTime: total.assumedTime || estimate.assumedTime
+    };
+  }, { costUsd: 0, agentSeconds: 0 });
   const matchingForSave = value && plan ? matches : durablePlan?.version === state.saved?.draft.plan?.version
     ? state.saved?.draft.sources.matching ?? [] : [];
   const draft = outgoing(edit, durablePlan, matchingForSave);
@@ -350,6 +378,9 @@ export default function DesignComparisonPage() {
     </section>
     <section className={styles.card} aria-label="Parameter summary">
       <ExperimentContext context={context} />
+      <AnalysisSetup key={id} settings={edit.analysis} plan={plan} recorded={recorded?.id === id ? recorded.data : undefined}
+        disabled={busy}
+        onChange={(analysis) => change((current) => ({ ...current, analysis }))} />
     </section>
     {(error || catalog.error) && <p className="notice bad" role="alert">{error || catalog.error}</p>}
     {notice && <p className="notice" role="status">{notice.text}{notice.batch && <> <Link to={"/live?batchId=" + notice.batch}>Open batch</Link></>}</p>}
@@ -397,6 +428,7 @@ export default function DesignComparisonPage() {
       <div className={styles.actions}>
         <button type="button" disabled={busy || !queueCount} onClick={() => void launch()}>Launch missing runs</button>
         {queueCount > 0 && <span className="hint">{queueCount} selected to launch</span>}
+        {queueCount > 0 && value?.estimates && <EstimateSummary estimate={projected} />}
       </div>
     </section>
     <div className={styles.actions}>

@@ -172,6 +172,7 @@ export type TaskSummary = {
   summary: string;
   languages: string[];
   hasPerformance?: boolean;
+  performanceLanguages?: string[];
   performance?: {
     kind: string;
     warmupIterations: number;
@@ -218,6 +219,10 @@ export type ExperimentRow = {
   batch_id?: string;
   error?: string;
   estimatedCostUsd?: number | null;
+  estimatedTotalCostUsd?: number;
+  estimatedAgentSeconds?: number;
+  imputedRuns?: number;
+  assumedRuns?: number;
   pricedRuns?: number;
   unpricedRuns?: number;
   costNote?: string;
@@ -410,6 +415,9 @@ export type LiveRun = {
   paused?: boolean;
   elapsedSeconds?: number | null;
   estimatedCostUsd?: number | null;
+  estimatedTotalCostUsd?: number;
+  estimatedAgentSeconds?: number;
+  estimateMethod?: "reported" | "tokens" | "history" | "elapsed" | "assumption" | "not_started";
   cachedTokens?: number;
   active: boolean;
   error?: string;
@@ -423,6 +431,10 @@ export type LiveFeed = {
   activeCount: number;
   staleCount: number;
   estimatedCostUsd?: number | null;
+  estimatedTotalCostUsd?: number;
+  estimatedAgentSeconds?: number;
+  imputedRuns?: number;
+  assumedRuns?: number;
   pricedRuns?: number;
   unpricedRuns?: number;
   costNote?: string;

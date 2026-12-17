@@ -138,18 +138,14 @@ public class RunOrchestrator {
         config.put("skillState", attempt.skillId() == null ? "disabled" : "recorded");
         config.put("agentSettings", settings);
         config.put("taskFingerprint", RunInputFingerprint.of(task.directory()));
-        var skill = skillFor(attempt);
-        if (skill != null) {
-            config.put("skillFingerprint", RunInputFingerprint.of(skill.source()));
-            config.put("skillInvocationName", skill.invocationName());
-            config.putAll(skill.provenance());
-        }
+        config.putAll(skillEvidence(attempt));
         config.put("skillName", attempt.skillName());
-        if (attempt.mcp() != null) {
-            config.put("mcp", attempt.mcp().name());
-            config.put("mcpDisplayName", mcp.displayName(attempt.language(), attempt.mcp().name()));
-            config.put("mcpBinding", attempt.mcp());
-            config.put("mcpFingerprint", RunInputFingerprint.text(jsonMapper.writeValueAsString(attempt.mcp())));
+        if (!attempt.mcpServers().isEmpty()) {
+            config.put("mcp", attempt.mcpName());
+            config.put("mcpDisplayName", mcpDisplayName(attempt));
+            if (attempt.mcpServers().size() == 1) config.put("mcpBinding", attempt.mcpServers().getFirst());
+            else config.put("mcpBindings", attempt.mcpServers());
+            config.put("mcpFingerprint", mcpFingerprint(attempt));
         }
         config.put("agent", attempt.agent().id());
         var requestedModel = attempt.model().isBlank() ? settings.getOrDefault("model", "") : attempt.model();
@@ -232,17 +228,22 @@ public class RunOrchestrator {
             cancellation.limitDuration(timeout);
             live.start(runId, RunStatus.PREPARING.id());
             live.setStatus(runId, RunStatus.PREPARING.id(), "Setting up a fresh workspace");
-            var binding = config.path("mcpBinding").isObject()
-                    ? jsonMapper.treeToValue(config.path("mcpBinding"), McpServers.Binding.class) : null;
-            if (binding != null) mcp.verifyForRun(binding);
-            var skill = skillFor(attempt);
-            SkillUsage skillUsage = skill != null && attempt.agent() == io.github.lizeraes.alb.domain.AgentId.CODEX
-                    ? new SkillUsage(jsonMapper, skill.workspaceDirectory()) : null;
-            RunInputFingerprint.verify(config.path("taskFingerprint").asString(""), task.directory());
-            if (skill != null) {
-                RunInputFingerprint.verify(config.path("skillFingerprint").asString(""), skill.source());
+            List<McpServers.Binding> bindings = new ArrayList<>();
+            if (config.path("mcpBindings").isArray()) {
+                config.path("mcpBindings").forEach(node -> bindings.add(jsonMapper.treeToValue(node, McpServers.Binding.class)));
+            } else if (config.path("mcpBinding").isObject()) {
+                bindings.add(jsonMapper.treeToValue(config.path("mcpBinding"), McpServers.Binding.class));
             }
-            agentWorkspace = workspaces.createAgentWorkspace(runId, task, attempt.language(), skill);
+            bindings.forEach(mcp::verifyForRun);
+            var selectedSkills = skillsFor(attempt);
+            SkillUsage skillUsage = !selectedSkills.isEmpty() && attempt.agent() == io.github.lizeraes.alb.domain.AgentId.CODEX
+                    ? new SkillUsage(jsonMapper, selectedSkills.stream().map(LanguageSkill::workspaceDirectory).toList()) : null;
+            RunInputFingerprint.verify(config.path("taskFingerprint").asString(""), task.directory());
+            String expectedSkills = config.path("skillFingerprint").asString("");
+            if (!expectedSkills.isBlank() && !expectedSkills.equals(skillEvidence(attempt).get("skillFingerprint"))) {
+                throw new IllegalStateException("Selected skill inputs changed after this run was planned");
+            }
+            agentWorkspace = workspaces.createAgentWorkspaceWithSkills(runId, task, attempt.language(), selectedSkills);
             if (workspaces.workspaceContainsHiddenTests(agentWorkspace, task, attempt.language())) {
                 throw new IllegalStateException("Hidden tests leaked into the agent workspace");
             }
@@ -323,11 +324,14 @@ public class RunOrchestrator {
                             if (skillUsage != null) skillUsage.observe(line);
                         },
                         settings,
-                        mcp.codexBinding(binding)
+                        bindings.stream().map(mcp::codexBinding).toList()
                 ), cancellation);
             } finally {
                 sampler.interrupt();
-                live.markAgentFinished(runId);
+                Long activeMillis = live.markAgentFinished(runId);
+                if (activeMillis != null) {
+                    metrics.add(MetricValue.of("agent.active_ms", activeMillis, "ms", MetricSource.MEASURED));
+                }
                 if (skillUsage != null) metrics.addAll(skillUsage.metrics());
             }
             live.sampleWorkspace(runId, agentWorkspace, diffs);
@@ -599,8 +603,7 @@ public class RunOrchestrator {
                 task.specification() == null ? "" : task.specification(),
                 attempt.language().displayName()
         );
-        var skill = skillFor(attempt);
-        if (skill != null) {
+        for (var skill : skillsFor(attempt)) {
             String name = skill.invocationName();
             String reference = attempt.agent() == io.github.lizeraes.alb.domain.AgentId.CODEX ? "$" + name : skill.name();
             base += """
@@ -610,13 +613,13 @@ public class RunOrchestrator {
                     - Apply the skill within the task's public API and acceptance requirements.
                     """.formatted(reference, skill.workspaceDirectory());
         }
-        if (attempt.mcp() != null) {
+        for (var binding : attempt.mcpServers()) {
             base += """
 
                     MCP guidance:
                     - Before implementing, consult the configured MCP server "%s" for the applicable skill, rules, or guidance.
                     - Apply relevant guidance while meeting the task specification.
-                    """.formatted(attempt.mcp().codexId());
+                    """.formatted(binding.codexId());
         }
         if (!attempt.agentOptimized()) {
             return base;
@@ -730,11 +733,43 @@ public class RunOrchestrator {
         return null;
     }
 
-    private LanguageSkill skillFor(PlannedAttempt attempt) {
-        if (SkillLabels.isWithout(attempt.skillId())) {
-            return null;
+    private List<LanguageSkill> skillsFor(PlannedAttempt attempt) {
+        if (SkillLabels.isWithout(attempt.skillId())) return List.of();
+        return java.util.Arrays.stream(attempt.skillId().split("\\+"))
+                .map(id -> skills.require(attempt.language(), id)).toList();
+    }
+
+    Map<String, Object> skillEvidence(PlannedAttempt attempt) {
+        var selected = skillsFor(attempt);
+        if (selected.isEmpty()) return Map.of();
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        if (selected.size() == 1) {
+            LanguageSkill skill = selected.getFirst();
+            evidence.put("skillFingerprint", RunInputFingerprint.of(skill.source()));
+            evidence.put("skillInvocationName", skill.invocationName());
+            evidence.putAll(skill.provenance());
+            return evidence;
         }
-        return skills.require(attempt.language(), attempt.skillId());
+        var components = selected.stream().map(skill -> {
+            Map<String, Object> component = new java.util.TreeMap<>(skill.provenance());
+            component.put("id", skill.id());
+            component.put("workspaceDirectory", skill.workspaceDirectory());
+            component.put("fingerprint", RunInputFingerprint.of(skill.source()));
+            return component;
+        }).toList();
+        evidence.put("skillComponents", components);
+        evidence.put("skillFingerprint", RunInputFingerprint.text(jsonMapper.writeValueAsString(components)));
+        return evidence;
+    }
+
+    String mcpFingerprint(PlannedAttempt attempt) {
+        Object bindings = attempt.mcpServers().size() == 1 ? attempt.mcpServers().getFirst() : attempt.mcpServers();
+        return RunInputFingerprint.text(jsonMapper.writeValueAsString(bindings));
+    }
+
+    String mcpDisplayName(PlannedAttempt attempt) {
+        return attempt.mcpServers().stream().map(binding -> mcp.displayName(attempt.language(), binding.name()))
+                .collect(java.util.stream.Collectors.joining(" + "));
     }
 
     private static String stringOrNull(Object value) {

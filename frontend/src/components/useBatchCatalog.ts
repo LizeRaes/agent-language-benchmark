@@ -3,7 +3,7 @@ import { getJson, type AgentStatus, type TaskSummary } from "../api";
 
 import type { ToolingOptions } from "./tooling";
 
-type Option = { id: string; label: string; detail?: string };
+type Option = { id: string; label: string; detail?: string; disabled?: boolean };
 export type CatalogSkill = { id: string; name: string; description?: string; skillCommit?: string; skillSourceId?: string; skillPath?: string; skillRulesPath?: string; filename?: string; repository?: string; ref?: string };
 export type SkillLanguage = { id: string; label: string; folder: string; localFolder: string; skills: CatalogSkill[] };
 type Parameter = { id: string; label: string; category: string; description: string; supported: boolean };
@@ -26,6 +26,15 @@ export function useBatchCatalog() {
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
+    function refreshInterventions() {
+      getJson<{ languages: SkillLanguage[] }>("/api/skills").then(({ languages }) => {
+        if (active) setCatalog((current) => ({ ...current, skills: languages }));
+      }).catch(() => { /* Keep the last available skill catalog. */ });
+      getJson<Record<string, ToolingOptions>>("/api/tooling/options").then((tooling) => {
+        if (active) setCatalog((current) => ({ ...current, tooling }));
+      }).catch(() => { /* Keep the last available tooling catalog. */ });
+    }
+    window.addEventListener("focus", refreshInterventions);
     Promise.all([
       getJson<TaskSummary[]>("/api/tasks"),
       getJson<AgentStatus[]>("/api/agents/status"),
@@ -46,7 +55,10 @@ export function useBatchCatalog() {
       setError(String(failure));
       setLoading(false);
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshInterventions);
+    };
   }, []);
   return { ...catalog, loading, error };
 }

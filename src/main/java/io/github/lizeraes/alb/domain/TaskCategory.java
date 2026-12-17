@@ -5,7 +5,10 @@ import com.fasterxml.jackson.annotation.JsonValue;
 public enum TaskCategory {
     FROM_SCRATCH("from_scratch", "Small implementation from scratch"),
     BUG_FIX("bug_fix", "Bug fix in an existing repository"),
-    FEATURE_EXTENSION("feature_extension", "Feature extension in an existing repository");
+    FEATURE_EXTENSION("feature_extension", "Feature extension in an existing repository"),
+    REFACTORING("refactoring", "Refactoring"),
+    MODERNIZATION("modernization", "Modernization"),
+    VARIA("varia", "Varia");
 
     private final String id;
     private final String displayName;

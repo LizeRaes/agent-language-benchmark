@@ -32,7 +32,7 @@ public class ToolingSettings {
             tools = tools == null ? List.of() : List.copyOf(tools);
         }
     }
-    public record ServerOption(String name, String displayName, List<Tool> tools, boolean connectable) {}
+    public record ServerOption(String name, String displayName, List<Tool> tools, boolean connectable, Integer port) {}
     public record Options(List<String> jdkVersions, List<ServerOption> mcpServers, List<Tool> tools) {}
 
     private final Path file;
@@ -55,7 +55,8 @@ public class ToolingSettings {
     public Map<String, Options> options() {
         Map<String, Options> options = new LinkedHashMap<>();
         read().forEach((id, settings) -> options.put(id, new Options(settings.jdkVersions(),
-                settings.mcpServers().stream().map(server -> new ServerOption(server.name(), server.displayName(), server.tools(), Set.of("http", "jar").contains(server.transport()))).toList(),
+                settings.mcpServers().stream().map(server -> new ServerOption(server.name(), server.displayName(), server.tools(),
+                        Set.of("http", "jar").contains(server.transport()), server.port())).toList(),
                 settings.tools())));
         return options;
     }
