@@ -12,15 +12,27 @@ export type ContextSummary = {
   incomplete: string[];
 };
 
-export default function ExperimentContext({ context, provenance = [] }: {
+export default function ExperimentContext({ context, provenance = [], collapsedVaryingLabels }: {
   context: ContextSummary;
   provenance?: ContextValue[];
+  collapsedVaryingLabels?: ReadonlySet<string>;
 }) {
+  const visible = context.varying.filter(({ label }) => !collapsedVaryingLabels?.has(label));
+  const collapsed = context.varying.filter(({ label }) => collapsedVaryingLabels?.has(label));
   return (
     <div>
       <div className="experiment-context-columns">
         <ContextList title="Fixed parameters" entries={context.fixed} chips compact />
-        <ContextList title="Varying parameters" entries={context.varying} chips />
+        <div>
+          <h3>Varying parameters</h3>
+          {(visible.length > 0 || collapsed.length === 0) && <ContextList entries={visible} chips />}
+          {collapsed.length > 0 && (
+            <details className="varying-parameter-details">
+              <summary>More varying parameters</summary>
+              <ContextList entries={collapsed} chips />
+            </details>
+          )}
+        </div>
       </div>
       {context.incomplete.length > 0 && (
         <p className="hint">Incomplete recorded context · {context.incomplete.join(", ")}</p>

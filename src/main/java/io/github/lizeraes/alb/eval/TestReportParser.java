@@ -8,10 +8,8 @@ import java.util.stream.Stream;
 
 public final class TestReportParser {
 
-    private static final Pattern JUNIT_TESTSUITE = Pattern.compile(
-            "<testsuite\\b[^>]*tests=\"(\\d+)\"[^>]*?(?:failures=\"(\\d+)\")?[^>]*?(?:errors=\"(\\d+)\")?[^>]*?(?:skipped=\"(\\d+)\")?",
-            Pattern.CASE_INSENSITIVE
-    );
+    private static final Pattern JUNIT_TESTSUITE = Pattern.compile("<testsuite\\b[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern JUNIT_COUNT = Pattern.compile("\\s(tests|failures|errors|skipped)=[\"'](\\d+)[\"']");
     private static final Pattern PYTEST = Pattern.compile(
             "(\\d+) passed|(\\d+) failed|(\\d+) skipped|(\\d+) error"
     );
@@ -64,11 +62,20 @@ public final class TestReportParser {
                 String xml = Files.readString(file);
                 Matcher matcher = JUNIT_TESTSUITE.matcher(xml);
                 while (matcher.find()) {
-                    found = true;
-                    tests += parseInt(matcher.group(1));
-                    failures += parseInt(matcher.group(2));
-                    errors += parseInt(matcher.group(3));
-                    skipped += parseInt(matcher.group(4));
+                    Matcher counts = JUNIT_COUNT.matcher(matcher.group());
+                    while (counts.find()) {
+                        int value = parseInt(counts.group(2));
+                        switch (counts.group(1)) {
+                            case "tests" -> {
+                                found = true;
+                                tests += value;
+                            }
+                            case "failures" -> failures += value;
+                            case "errors" -> errors += value;
+                            case "skipped" -> skipped += value;
+                            default -> throw new IllegalStateException("Unexpected JUnit count");
+                        }
+                    }
                 }
             }
         } catch (Exception ignored) {

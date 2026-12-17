@@ -64,14 +64,16 @@ skill revision.
 
 ## Import from Git
 
-1. Open **Skills / MCP / Tools**, select the target language, and choose **Import from Git** in the **Skill** dropdown.
-2. Paste the repository's HTTPS clone URL. For a private repository, use the credentials configured in your Git credential helper.
+1. Open **Skills / MCP / Tools**, select the target language, and click **Configure new skill**.
+2. Select **HTTPS** or **SSH** and paste the corresponding clone URL from your Git host. HTTPS uses your configured Git credential helper. SSH uses your existing SSH configuration and agent. It accepts both `git@git.example.com:team/repository.git` and `ssh://git@git.example.com:2222/team/repository.git`. [Git clone URL syntax](https://git-scm.com/docs/git-clone#_git_urls)
 3. Enter a repository-relative Markdown file or the folder containing `SKILL.md`. Leave it blank to discover a root or single nested bundle. Use `.` to select a root-level bundle explicitly.
 4. Optionally specify a branch, tag, or full commit hash. A blank ref uses the default branch.
 5. If the repository supplies Codex command rules, review the file and enter its repository-relative `.rules` path. The benchmark copies it to the selected run’s `.codex/rules/` alongside its skill. Codex still applies its workspace trust and approval settings.
 6. Click **Import Git skill**. The imported revision appears in the skill picker with a short hash. The run records the full commit, source ID, path and content fingerprint.
 
 Git imports save automatically. Choose a skill in the dropdown to edit its display name, including for a local file. **Remove** takes the selected revision out of the picker and keeps its pinned bundle available for runs already referencing it. Reimport the same revision to restore it.
+
+If Git reports an SSH error, try `git ls-remote` with the same clone URL in Terminal. If SSH asks you to trust a new host, verify its fingerprint with your Git service first. For a public-key error, check that the host has your public key and that your SSH agent has the matching key loaded. The dashboard runs SSH without interactive prompts. [OpenSSH client configuration](https://man.openbsd.org/ssh_config#BatchMode)
 
 Click **Fetch latest** beside a Git skill to resolve its saved ref again. Each commit remains independently selectable, so a queued batch continues to use its original snapshot when the branch moves. The repository URL and downloaded bundle live in the private runtime directory. Exported provenance uses the source ID.
 

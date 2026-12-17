@@ -1,11 +1,24 @@
 package io.github.lizeraes.alb.eval;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TestReportParserTest {
+
+    @Test
+    void parsesSurefireCountsInAnyAttributeOrder(@TempDir Path workspace) throws IOException {
+        var reports = Files.createDirectories(workspace.resolve("target/surefire-reports"));
+        Files.writeString(reports.resolve("suite.xml"),
+                "<testsuite errors=\"1\" tests=\"6\" skipped=\"1\" failures=\"2\"></testsuite>");
+        assertEquals(new TestTotals(2, 3, 1, 6, true), TestReportParser.parseSurefire(workspace));
+    }
 
     @Test
     void parsesUnittestOk() {

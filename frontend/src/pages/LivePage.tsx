@@ -17,6 +17,7 @@ export default function LivePage() {
   const [pausing, setPausing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const watching = (feed?.activeCount ?? 0) > 0;
+  const timedOut = feed?.runs.filter((run) => run.status === "timed_out").length ?? 0;
 
   useEffect(() => {
     if (!watching) {
@@ -147,6 +148,7 @@ export default function LivePage() {
           </div>
           <div className="live-progress">
             <div className="metric">{feed.completedCount ?? 0}/{feed.totalCount ?? feed.runs.length}<small>finished</small></div>
+            {timedOut > 0 && <span className="badge bad">{timedOut} timed out</span>}
             <div className="progress-track" aria-label="Batch progress">
               <div className="progress-fill" style={{ width: progressPct(feed) }} />
             </div>
@@ -355,6 +357,7 @@ function badge(status: string): string {
 }
 
 function cardTone(status: string): string {
+  if (status === "timed_out") return "timed-out";
   if (status === "agent_running") return "working";
   if (status === "paused") return "paused";
   if (status === "queued" || status === "preparing") return "queued";

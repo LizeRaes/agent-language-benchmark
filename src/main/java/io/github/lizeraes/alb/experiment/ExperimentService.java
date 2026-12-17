@@ -621,7 +621,21 @@ public class ExperimentService {
     }
 
     public List<Map<String, Object>> listComparisons() {
-        return repository.listComparisons().stream().map(this::describe).toList();
+        return listComparisons(false);
+    }
+
+    public List<Map<String, Object>> listComparisons(boolean includeArchived) {
+        return repository.listComparisons(includeArchived).stream().map(this::describe).toList();
+    }
+
+    public Map<String, Object> updateComparisonPreferences(String id, Boolean favorite, Boolean archived) {
+        if (favorite == null && archived == null) {
+            throw new IllegalArgumentException("Set favorite or archived");
+        }
+        if (!repository.updateComparisonPreferences(id, favorite, archived)) {
+            throw new IllegalArgumentException("Unknown comparison");
+        }
+        return getComparison(id);
     }
 
     public Map<String, Object> get(String id) {
@@ -651,6 +665,10 @@ public class ExperimentService {
 
     public Map<String, Object> describe(Map<String, Object> row) {
         Map<String, Object> body = new LinkedHashMap<>(row);
+        if (row.containsKey("favorite")) {
+            body.put("favorite", ExperimentLabel.intValue(row.get("favorite")) != 0);
+            body.put("archived", ExperimentLabel.intValue(row.get("archived")) != 0);
+        }
         ExperimentRequest request = parseRequest(row.get("request_json"));
         Map<String, Object> matrix = ExperimentLabel.matrix(request, catalog, skills);
         int batchNumber = ExperimentLabel.intValue(row.get("batch_number"));

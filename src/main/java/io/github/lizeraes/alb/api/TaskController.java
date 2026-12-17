@@ -1,5 +1,6 @@
 package io.github.lizeraes.alb.api;
 
+import io.github.lizeraes.alb.analysis.SpendEstimator;
 import io.github.lizeraes.alb.catalog.TaskLibrary;
 import io.github.lizeraes.alb.catalog.TaskLibrary.CreateTaskRequest;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,14 +21,21 @@ import java.util.Map;
 public class TaskController {
 
     private final TaskLibrary library;
+    private final SpendEstimator estimator;
 
-    public TaskController(TaskLibrary library) {
+    public TaskController(TaskLibrary library, SpendEstimator estimator) {
         this.library = library;
+        this.estimator = estimator;
     }
 
     @GetMapping
-    public List<Map<String, Object>> list() {
-        return library.catalogSummaries();
+    public List<Map<String, Object>> list(@RequestParam(defaultValue = "false") boolean includeExpectedTime) {
+        var tasks = library.catalogSummaries();
+        if (includeExpectedTime) {
+            var estimates = estimator.taskTimes();
+            tasks.forEach(task -> task.put("expectedTime", estimates.get(task.get("id"))));
+        }
+        return tasks;
     }
 
     @GetMapping("/{id}")

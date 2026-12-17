@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { comparisonTitle, getJson, postJson, type ExperimentRow, type RunRow } from "../api";
+import { comparisonTitle, getJson, postJson, putJson, type ExperimentRow, type RunRow } from "../api";
 import {
   DEFAULT_HEAT_METRIC,
   DEFAULT_QUERY,
@@ -14,6 +14,7 @@ import {
 } from "../comparison";
 import { evidenceLevel, evidenceLine } from "../comparison/findings";
 import { languageName, shortAgent } from "../tags";
+import { useDropdown } from "../components/useDropdown";
 import { DatasetPanel } from "./comparison/DatasetPanel";
 import { ExplorePanel } from "./comparison/ExplorePanel";
 import { ConfigurationOverview } from "./comparison/ConfigurationOverview";
@@ -33,7 +34,9 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
   const [revision, refreshMembership] = useState(0);
   const [advanced, setAdvanced] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [savingMeta, setSavingMeta] = useState(false);
+  const [metaError, setMetaError] = useState("");
+  const { open: menuOpen, setOpen: setMenuOpen, root: menuRoot, trigger: menuTrigger } = useDropdown();
   const [tab, setTab] = useState<Tab>((fromUrl.tab as Tab) || "overview");
   const [focusMetric, setFocusMetric] = useState(() => heatMetricFromSearch(searchParams));
   const [valueMode, setValueMode] = useState<"adjusted" | "raw">((searchParams.get("mode") as "adjusted" | "raw") || "adjusted");
@@ -116,15 +119,31 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
   const categories = unique(allRuns.map((run) => run.category));
   const tasks = unique(allRuns.map((run) => run.task_id));
 
-  async function saveMeta() {
-    const updated = await postJson<ExperimentRow>(`/api/comparisons/${comparisonId}/rename`, {
+  async function saveComparison(action: () => Promise<ExperimentRow>) {
+    setSavingMeta(true);
+    setMetaError("");
+    try {
+      const updated = await action();
+      setExperiment(updated);
+      setNewName(updated.name || "");
+      setNewDescription(updated.description || "");
+      setEditing(false);
+    } catch (failure) {
+      setMetaError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSavingMeta(false);
+    }
+  }
+
+  function saveMeta() {
+    return saveComparison(() => postJson<ExperimentRow>(`/api/comparisons/${comparisonId}/rename`, {
       name: newName.trim(),
       description: newDescription.trim()
-    });
-    setExperiment(updated);
-    setNewName(updated.name || "");
-    setNewDescription(updated.description || "");
-    setEditing(false);
+    }));
+  }
+
+  function savePreferences(preferences: { favorite?: boolean; archived?: boolean }) {
+    return saveComparison(() => putJson<ExperimentRow>(`/api/comparisons/${comparisonId}/preferences`, preferences));
   }
 
   function patch(partial: Partial<AnalyzeQuery>) {
@@ -159,26 +178,43 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
           <p className="crumb"><Link to="/results">Comparisons</Link> / Results</p>
           <div className="head-actions">
             {editing ? (
-              <div className="edit-pop">
+              <form className="edit-pop" onSubmit={(event) => {
+                event.preventDefault();
+                if (newName.trim() && !savingMeta) void saveMeta();
+              }}>
                 <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Comparison name" />
                 <textarea value={newDescription} onChange={(e) => setNewDescription(e.target.value)} placeholder="Description (optional)" />
                 <div className="row">
-                  <button onClick={() => void saveMeta()}>Save</button>
-                  <button className="secondary" onClick={() => setEditing(false)}>Cancel</button>
+                  <button type="submit" disabled={!newName.trim() || savingMeta}>Save</button>
+                  <button type="button" className="secondary" disabled={savingMeta} onClick={() => setEditing(false)}>Cancel</button>
                 </div>
-              </div>
+              </form>
             ) : (
-              <button className="icon-btn" title="Edit name and description" onClick={() => setEditing(true)}>✎</button>
+              <button className="icon-btn" aria-label="Edit comparison name and description" title="Edit name and description"
+                disabled={savingMeta} onClick={() => setEditing(true)}>✎</button>
             )}
+            <button type="button" className={`icon-btn${detail.favorite ? " favorite-star" : ""}`}
+              title={detail.favorite ? "Remove from favorites" : "Add to favorites"} aria-label="Favorite comparison"
+              aria-pressed={!!detail.favorite} disabled={savingMeta || editing}
+              onClick={() => void savePreferences({ favorite: !detail.favorite })}>{detail.favorite ? "★" : "☆"}</button>
             <a className="icon-btn" href={`/api/export?comparisonId=${comparisonId}&format=csv`} title="Export CSV">↓</a>
-            <div className="menu-wrap">
-              <button className="icon-btn" onClick={() => setMenuOpen((value) => !value)} title="More actions">⋯</button>
+            <div className="menu-wrap" ref={menuRoot}>
+              <button ref={menuTrigger} type="button" className="icon-btn" onClick={() => setMenuOpen((value) => !value)} title="More actions"
+                aria-label="More actions" aria-expanded={menuOpen}>⋯</button>
               {menuOpen && (
-                <div className="menu">
+                <div className="menu" onClick={(event) => {
+                  if (!(event.target as Element).closest("a, button:enabled")) return;
+                  setMenuOpen(false);
+                  menuTrigger.current?.focus();
+                }}>
                   <a href={`/api/export?comparisonId=${comparisonId}&format=json`}>Export runs JSON</a>
                   <a href={`/api/export?comparisonId=${comparisonId}&format=csv`}>Export runs CSV</a>
-                  <button className="text-btn" onClick={() => { downloadJson(`${comparisonId}-analysis.json`, report); setMenuOpen(false); }}>Export analysis JSON</button>
-                  <button className="text-btn" onClick={() => { setQuery({ ...DEFAULT_QUERY }); setFocusMetric(DEFAULT_HEAT_METRIC); setMenuOpen(false); }}>Reset configuration</button>
+                  <button type="button" onClick={() => downloadJson(`${comparisonId}-analysis.json`, report)}>Export analysis JSON</button>
+                  <button type="button" onClick={() => { setQuery({ ...DEFAULT_QUERY }); setFocusMetric(DEFAULT_HEAT_METRIC); }}>Reset configuration</button>
+                  <button type="button" disabled={savingMeta || editing}
+                    onClick={() => void savePreferences({ archived: !detail.archived })}>
+                    {detail.archived ? "Restore comparison" : "Archive comparison"}
+                  </button>
                 </div>
               )}
             </div>
@@ -186,11 +222,13 @@ export default function ComparisonWorkspace({ comparisonId }: { comparisonId: st
         </div>
         <h1>{title}</h1>
         <p className="summary-line">
+          {detail.archived && <span className="badge muted">Archived</span>}
           {report && tab !== "overview" ? evidenceLine(report) : `${allRuns.length} runs`}
           {report && tab !== "overview" ? <span className={`badge ${evidenceLevel(report) === "Low evidence" ? "warn" : "muted"}`}>{evidenceLevel(report)}</span> : null}
           {experiment.description ? <span className="muted"> · {experiment.description}</span> : null}
         </p>
       </header>
+      {metaError && <p className="notice bad" role="alert">{metaError}</p>}
 
       {tab !== "overview" && <div className="filter-toolbar">
         <FilterMenu label="Task" values={query.categories} options={categories} display={categoryLabel} onChange={(categories) => patch({ categories })} />
@@ -355,8 +393,7 @@ function FilterMenu({
   display: (id: string) => string;
   onChange: (values: string[]) => void;
 }) {
-  const root = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, root, trigger } = useDropdown();
   const selectedIds = values.length === 0 ? options : values;
   const summary = selectedIds.length === 0
     ? "None"
@@ -366,27 +403,9 @@ function FilterMenu({
         ? `All ${options.length}`
         : `${selectedIds.length} selected`;
 
-  useEffect(() => {
-    if (!open) return;
-    function onPointer(event: PointerEvent) {
-      if (!root.current?.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   return (
     <div ref={root} className={`filter-menu${open ? " open" : ""}`}>
-      <button type="button" className="filter-menu-toggle" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+      <button ref={trigger} type="button" className="filter-menu-toggle" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
         {label}: {summary}
       </button>
       {open ? (

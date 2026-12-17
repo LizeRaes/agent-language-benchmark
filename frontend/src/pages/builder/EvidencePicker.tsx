@@ -25,8 +25,9 @@ export function RunLine({ id, runs }: { id: string; runs: RunIndex }) {
   </div>;
 }
 
-export default function EvidencePicker({ initialTab, draft, runs, batches, update, close }: {
+export default function EvidencePicker({ initialTab, draft, runs, batches, update, close, parameterExcluded }: {
   initialTab: PickerTab; draft: Draft; runs: RunIndex; batches: ExperimentRow[];
+  parameterExcluded: Set<string>;
   update: (sources: Sources) => void; close: () => void;
 }) {
   const [tab, setTab] = useState(initialTab);
@@ -37,8 +38,8 @@ export default function EvidencePicker({ initialTab, draft, runs, batches, updat
   const [batch, setBatch] = useState<{ row: ExperimentRow; preview: BatchPreview }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const selected = selectedIds(draft.sources);
-  const excluded = new Set(draft.sources.excluded);
+  const selected = selectedIds(draft.sources, parameterExcluded);
+  const excluded = new Set([...draft.sources.excluded, ...parameterExcluded]);
   const needle = search.toLowerCase().trim();
   const runRows = [...runs.values()].filter((run) => (!finishedOnly || !activeStatuses.has(run.status)) && runMatches(run, needle));
   const batchRows = batches.filter((row) => [batchTitle(row), row.summary, row.description, row.status].join(" ").toLowerCase().includes(needle));
@@ -135,17 +136,19 @@ export default function EvidencePicker({ initialTab, draft, runs, batches, updat
   </div>;
 }
 
-export function SelectedRuns({ draft, evidence, runs, batches, busy, update, open }: {
+export function SelectedRuns({ draft, evidence, runs, batches, busy, update, open, parameterExcluded }: {
   draft: Draft; evidence: Evidence[]; runs: RunIndex; batches: ExperimentRow[]; busy: boolean;
+  parameterExcluded: Set<string>;
   update: (sources: Sources) => void; open: (tab: PickerTab) => void;
 }) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
-  const selected = selectedIds(draft.sources);
+  const selected = selectedIds(draft.sources, parameterExcluded);
   const fits = new Map(evidence.map((entry) => [entry.id, entry]));
   const batchLabels = new Map(batches.map((row) => [row.id, batchTitle(row)]));
-  const excluded = new Set(draft.sources.excluded);
+  const manuallyExcluded = new Set(draft.sources.excluded);
+  const excluded = new Set([...manuallyExcluded, ...evidence.filter((entry) => parameterExcluded.has(entry.id)).map((entry) => entry.id)]);
   const ids = [...selected, ...excluded].filter((id) => {
     const run = runs.get(id);
     return !search.trim() || Boolean(run && runMatches(run, search.trim().toLowerCase()));
@@ -200,9 +203,10 @@ export function SelectedRuns({ draft, evidence, runs, batches, busy, update, ope
             <td>{direct && <div>Individual selection</div>}{draft.sources.matching?.includes(id) && <div>Coverage match</div>}{linked.map(([key]) => <div key={key}>{batchLabels.get(key) ?? "Batch " + key.slice(0, 8)}</div>)}</td>
             <td>{entry ? <><div>{entry.fit}</div>
               <small>{entry.pending ? "Queued / running" : entry.eligible ? "Eligible" : "Ineligible"}{entry.reason && " · " + entry.reason}</small></> : "Checking fit…"}</td>
-            <td><button type="button" className="secondary compact" disabled={busy} onClick={() => update({
-              ...draft.sources, excluded: excluded.has(id) ? draft.sources.excluded.filter((key) => key !== id) : [...draft.sources.excluded, id]
-            })}>{excluded.has(id) ? "Restore" : "Exclude"}</button></td>
+            <td>{parameterExcluded.has(id) ? <span className="hint">Excluded by filter</span> :
+              <button type="button" className="secondary compact" disabled={busy} onClick={() => update({
+                ...draft.sources, excluded: manuallyExcluded.has(id) ? draft.sources.excluded.filter((key) => key !== id) : [...draft.sources.excluded, id]
+              })}>{manuallyExcluded.has(id) ? "Restore" : "Exclude"}</button>}</td>
           </tr>;
         })}</tbody>
       </table>

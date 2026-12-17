@@ -27,6 +27,8 @@ A repo-root `.env` file is also read (`cp .env.example .env`). Values in that fi
 
 Open [http://localhost:8085](http://localhost:8085).
 
+The start script builds a private copy of the backend JAR and frontend assets for each running dashboard. You can build and test in the checkout while a batch runs.
+
 ### 3. Live-test agents
 
 Open **Agents** and click **Live test** for each agent you want to benchmark.
@@ -147,6 +149,7 @@ OPENAI_API_KEY          # Codex also accepts CODEX_API_KEY
 GEMINI_API_KEY          # or GOOGLE_API_KEY
 CURSOR_API_KEY
 ALB_DATA_DIR            # optional, default ./data
+ALB_WORKSPACES_DIR      # optional, private directory for agent and validation workspaces
 ```
 
 Each adapter uses the official CLI mechanism:
@@ -223,7 +226,7 @@ Use `--identities-file` before the subcommand to supply additional operator name
 
 For GitHub, use the prepared directory as the dataset and review its contents for credentials, personal information, and material you have permission to publish. The normal checkout ignores the active data and private runtime directories.
 
-To make the sanitized copy the active local dataset, run `python3 scripts/share_data.py install data` with the dashboard stopped. This verifies the replacement and moves the original tree to the ignored `data-private/legacy-data/` directory. Keep that directory private. Older workspaces are still available locally for evaluation. New workspaces and agent settings are stored under `data-private/`.
+To make the sanitized copy the active local dataset, run `python3 scripts/share_data.py install data` with the dashboard stopped. This verifies the replacement and moves the original tree to the ignored `data-private/legacy-data/` directory. Keep that directory private. Older workspaces are still available locally for evaluation. New workspaces use the private runtime directory when its path has no spaces, or a dataset-specific folder under `~/.agent-language-benchmark/workspaces/`. Set `ALB_WORKSPACES_DIR` to choose another private path without spaces.
 
 ## Adding agents, languages, and tasks
 

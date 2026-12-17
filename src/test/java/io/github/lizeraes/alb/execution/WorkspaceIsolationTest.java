@@ -13,12 +13,33 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkspaceIsolationTest {
 
     @TempDir
     Path temp;
+
+    @Test
+    void createsSpaceFreeWorkspacesAndReadsThePreviousPrivateLocation() throws Exception {
+        AlbProperties properties = new AlbProperties();
+        properties.setDataDir(temp.resolve("shareable data"));
+        properties.setPrivateDir(temp.resolve("private data"));
+        TaskCatalog catalog = new TaskCatalog(properties, JsonMapper.builder().build());
+        TaskDefinition task = catalog.require("ledger-from-scratch");
+        Path legacy = Files.createDirectories(properties.getPrivateDir().resolve("workspaces/previous/agent"));
+        assertFalse(AlbProperties.workspacePathHasWhitespace(properties.workspacesDir()));
+        properties.setWorkspacesDir(temp.resolve("workspaces"));
+        WorkspaceService workspaces = new WorkspaceService(properties);
+        assertEquals(legacy, workspaces.existing("previous", "agent"));
+        Path agent = workspaces.createAgentWorkspace("new", task, LanguageId.JAVA);
+        Path eval = workspaces.createEvalWorkspace("new", agent, task, LanguageId.JAVA);
+        assertEquals(temp.resolve("workspaces").toRealPath(), agent.getParent().getParent());
+        assertEquals(agent.getParent(), eval.getParent());
+        assertFalse(AlbProperties.workspacePathHasWhitespace(agent));
+        assertFalse(AlbProperties.workspacePathHasWhitespace(eval));
+    }
 
     @Test
     void hiddenTestsAreAbsentFromAgentWorkspaceAndPresentInEvalCopy() throws Exception {

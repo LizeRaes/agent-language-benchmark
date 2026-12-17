@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Matrix } from "../components/BatchParameters";
 import { parameterTone } from "../components/ParameterValue";
 import { useBatchCatalog, type Option } from "../components/useBatchCatalog";
+import { useDropdown } from "../components/useDropdown";
 import styles from "./SetupPage.module.css";
 import { toolLabel } from "../components/tooling";
 import { taskCategories } from "../taskCategories";
@@ -179,7 +180,7 @@ export default function BatchFields({ value, update, catalog, disabled = false, 
         <h2>Execution controls</h2>
         <div className={styles.fields}>
           <NumberField label="Repetitions per combination" value={repetitions} change={(value) => set("repetitions", value)} />
-          <NumberField label="Max minutes per run" value={timeout} change={(value) => set("timeout", value)} />
+          <NumberField label="Max agent minutes per run" value={timeout} change={(value) => set("timeout", value)} />
           <NumberField label="Parallel runs" value={concurrency} change={(value) => set("concurrency", value)} />
           <NumberField label="Max minutes for the whole batch" value={batchTimeout} change={(value) => set("batchTimeout", value)} optional />
         </div>
@@ -197,9 +198,7 @@ function Dropdown({ label, scope, options, groups, selected, change }: {
   label: string; scope?: string; options: Option[]; selected: string[]; change: (ids: string[]) => void;
   groups?: Array<{ id: string; label: string; options: Option[] }>;
 }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const { open, setOpen, root, trigger } = useDropdown();
   const id = useId();
   const accessibleName = scope ? scope + " " + label : label;
   const available = options.filter((option) => !option.disabled);
@@ -214,25 +213,6 @@ function Dropdown({ label, scope, options, groups, selected, change }: {
       {option.label}{option.detail && <small>{option.detail}</small>}
     </button>;
   }
-
-  useEffect(() => {
-    if (!open) return;
-    function closeOutside(event: MouseEvent) {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    }
-    function onEscape(event: KeyboardEvent) {
-      if (event.key === "Escape" && root.current?.contains(document.activeElement)) {
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    }
-    document.addEventListener("click", closeOutside);
-    document.addEventListener("keydown", onEscape);
-    return () => {
-      document.removeEventListener("click", closeOutside);
-      document.removeEventListener("keydown", onEscape);
-    };
-  }, [open]);
 
   return (
     <div className={styles.dropdown} ref={root}>

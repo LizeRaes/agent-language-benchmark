@@ -94,6 +94,8 @@ export default function DesignComparisonPage() {
   const durablePlan = matrixKey && !resolved ? state.saved?.draft.plan ?? null : plan;
   const coverageKey = JSON.stringify({ plan, sources: edit.sources, revision: 0 });
   const value = coverage?.key === coverageKey ? coverage.value : undefined;
+  const parameterExcluded = new Set(value?.parameterExcluded);
+  const checkingMatches = pendingPlan || Boolean(plan && !value && !coverageError);
   const rows = value?.rows ?? [];
   const omittedMatches = new Set(edit.editor.omittedMatches);
   const omittedMissing = new Set(edit.editor.omittedMissing);
@@ -217,10 +219,10 @@ export default function DesignComparisonPage() {
   }, [refreshLists]);
 
   useEffect(() => {
-    if (!dirty || busy || !edit.name.trim()) return;
+    if (!dirty || busy || checkingMatches || !edit.name.trim()) return;
     const timer = window.setTimeout(() => void persist().catch((failure) => setError(String(failure))), 550);
     return () => window.clearTimeout(timer);
-  }, [busy, dirty, edit.name, persist, saveKey]);
+  }, [busy, checkingMatches, dirty, edit.name, persist, saveKey]);
 
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
@@ -349,7 +351,7 @@ export default function DesignComparisonPage() {
     id, fit: "In plan", eligible: true, pending: false, status: runs.get(id)?.status ?? "",
     reason: differentContext.has(id) ? "Run provenance differs or is incomplete" : ""
   }))];
-  const counts = selectedIds(draft.sources).size;
+  const counts = selectedIds(draft.sources, parameterExcluded).size;
   const updateSources = (sources: Sources) => change((current) => ({ ...current, sources: { ...sources, matching: [] } }));
   const changeGroup = (key: "omittedMatches" | "omittedMissing", id: string) => change((current) => ({
     ...current, editor: { ...current.editor, [key]: toggle(current.editor[key], id) }
@@ -399,6 +401,14 @@ export default function DesignComparisonPage() {
           <h2>Matching runs</h2>
           <button type="button" className="secondary" disabled={busy} onClick={() => setPanel("picker")}>Add runs or batches</button>
         </div>
+        <div className={styles.controls}>
+          <label className={styles.check}><input type="checkbox" checked={!!edit.sources.excludeSkills} disabled={busy}
+            onChange={(event) => updateSources({ ...edit.sources, excludeSkills: event.target.checked })} />
+            Exclude runs with skills</label>
+          <label className={styles.check}><input type="checkbox" checked={!!edit.sources.excludeMcp} disabled={busy}
+            onChange={(event) => updateSources({ ...edit.sources, excludeMcp: event.target.checked })} />
+            Exclude runs with MCP</label>
+        </div>
         {(previewError || coverageError) && <p role="alert" className="notice bad">{previewError || coverageError}</p>}
         {(!plan || !value || !rows.some((row) => row.available.length || row.selected.length || row.pending.length)) &&
           <p className="hint">{pendingPlan || (plan && !value) ? "Checking for matching runs…"
@@ -432,14 +442,14 @@ export default function DesignComparisonPage() {
       </div>
     </section>
     <div className={styles.actions}>
-      <button type="button" className="secondary" disabled={busy || !edit.name.trim()} onClick={() => void save()}>Save comparison</button>
-      <span role="status" className="hint">{saving ? "Saving…" : !edit.name.trim() ? "Enter a title to turn on autosave"
+      <button type="button" className="secondary" disabled={busy || checkingMatches || !edit.name.trim()} onClick={() => void save()}>Save comparison</button>
+      <span role="status" className="hint">{saving ? "Saving…" : checkingMatches ? "Checking matching runs…" : !edit.name.trim() ? "Enter a title to turn on autosave"
         : dirty ? "Unsaved changes" : "Saved"}</span>
     </div>
     {panel && <ContextPanel title={panel === "picker" ? "Add runs or batches" : "Selected runs"} close={() => setPanel(undefined)}>
-      {panel === "picker" ? <EvidencePicker initialTab="Runs" draft={draft} runs={runs} batches={batches}
+      {panel === "picker" ? <EvidencePicker initialTab="Runs" draft={draft} runs={runs} batches={batches} parameterExcluded={parameterExcluded}
         update={updateSources} close={() => setPanel(undefined)} /> :
-        <SelectedRuns draft={draft} evidence={currentEvidence} runs={runs} batches={batches} busy={busy}
+        <SelectedRuns draft={draft} evidence={currentEvidence} runs={runs} batches={batches} busy={busy} parameterExcluded={parameterExcluded}
           update={updateSources} open={() => setPanel("picker")} />}
     </ContextPanel>}
   </div>;

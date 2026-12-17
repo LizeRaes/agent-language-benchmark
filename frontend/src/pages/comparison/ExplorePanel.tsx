@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis } from "recharts";
 import { axisName, formatMetric, type AnalyzeReport, type GroupResult } from "../../comparison";
 import { valueOf } from "../../comparison/findings";
+import MetricSelect from "../../components/MetricSelect";
 import { explorerRelativeBars, formatSignedPct, percentDomain, type RelativeBar } from "../../comparison/relative";
 import { shortAgent, shortLanguage } from "../../tags";
 
@@ -30,6 +31,8 @@ export function ExplorePanel({
   const [chart, setChart] = useState<ChartType>("bar");
   const [scale, setScale] = useState<"linear" | "log">(focusMetric.includes("tokens") || focusMetric.includes("runtime") ? "log" : "linear");
   const meta = report.metrics.find((item) => item.id === focusMetric);
+  const measuredPerformance = new Set(report.metrics.filter(({ family, id }) =>
+    family === "performance" && groups.some((group) => (group.metrics[id]?.rawN ?? 0) > 0)).map(({ id }) => id));
   const metricPeers = report.interaction.map((point) => valueOf(point, focusMetric, valueMode));
   const axisPeers = scale === "log" ? undefined : metricPeers;
   const formatFocus = (value: number | string) => formatMetric(focusMetric, Number(value), false, axisPeers);
@@ -72,9 +75,7 @@ export function ExplorePanel({
       <div className="section-head tight">
         <h2>Metric explorer</h2>
         <div className="row">
-          <select value={focusMetric} onChange={(e) => setFocusMetric(e.target.value)}>
-            {report.metrics.map((metric) => <option key={metric.id} value={metric.id}>{metric.label}</option>)}
-          </select>
+          <MetricSelect metrics={report.metrics} value={focusMetric} onChange={setFocusMetric} measuredPerformance={measuredPerformance} />
           <select value={chart} onChange={(e) => setChart(e.target.value as ChartType)}>
             <option value="bar">Grouped bar</option>
             <option value="heatmap">Heatmap</option>

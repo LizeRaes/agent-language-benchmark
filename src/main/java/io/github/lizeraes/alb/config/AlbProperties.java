@@ -2,8 +2,10 @@ package io.github.lizeraes.alb.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.UUID;
 
 @ConfigurationProperties(prefix = "alb")
 public class AlbProperties {
@@ -11,6 +13,7 @@ public class AlbProperties {
     private String version = "0.1.0";
     private Path dataDir = Path.of("data");
     private Path privateDir;
+    private Path workspacesDir;
     private Path tasksDir = Path.of("tasks");
     private Path skillsDir = Path.of("skills");
     private Path mcpDir = Path.of("mcp");
@@ -125,6 +128,22 @@ public class AlbProperties {
     }
 
     public Path workspacesDir() {
-        return getPrivateDir().resolve("workspaces");
+        Path legacy = getPrivateDir().resolve("workspaces").toAbsolutePath().normalize();
+        if (workspacesDir != null) {
+            return workspacesDir.toAbsolutePath().normalize();
+        }
+        if (!workspacePathHasWhitespace(legacy)) {
+            return legacy;
+        }
+        String namespace = UUID.nameUUIDFromBytes(legacy.toString().getBytes(StandardCharsets.UTF_8)).toString();
+        return Path.of(System.getProperty("user.home"), ".agent-language-benchmark", "workspaces", namespace);
+    }
+
+    public void setWorkspacesDir(Path workspacesDir) {
+        this.workspacesDir = workspacesDir == null || workspacesDir.toString().isBlank() ? null : workspacesDir;
+    }
+
+    public static boolean workspacePathHasWhitespace(Path path) {
+        return path.toString().codePoints().anyMatch(code -> Character.isWhitespace(code) || Character.isSpaceChar(code));
     }
 }

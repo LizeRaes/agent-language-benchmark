@@ -434,6 +434,7 @@ function SkillsPanel({ language, setLanguages, initialSelection = "" }: {
 }
 
 type GitSource = { name?: string; repository: string; skillPath: string; ref: string; rulesPath: string };
+type GitTransport = "https" | "ssh";
 
 function GitSkillForm({ skill, preset, working, receive }: {
   skill?: CatalogSkill; preset?: typeof modernizationSkillSource; working: boolean; receive: (source: GitSource) => void;
@@ -445,6 +446,8 @@ function GitSkillForm({ skill, preset, working, receive }: {
     ref: skill?.ref === "HEAD" ? "" : skill?.ref ?? "",
     rulesPath: skill?.skillRulesPath ?? ""
   };
+  const initialTransport: GitTransport = initial.repository && !/^https:\/\//i.test(initial.repository) ? "ssh" : "https";
+  const [transport, setTransport] = useState(initialTransport);
   const [source, setSource] = useState(initial);
   function set(key: keyof GitSource, value: string) {
     setSource((current) => ({ ...current, [key]: value }));
@@ -457,7 +460,17 @@ function GitSkillForm({ skill, preset, working, receive }: {
     <div className={styles.fields}>
       {!skill && <label>Skill display name<input value={source.name ?? ""} maxLength={120}
         onChange={(event) => set("name", event.target.value)} /></label>}
-      <label>HTTPS repository URL<input required type="url" value={source.repository} placeholder="https://github.com/owner/repository"
+      <label>Git transport<select value={transport} disabled={working} onChange={(event) => {
+        const next = event.target.value as GitTransport;
+        setTransport(next);
+        set("repository", next === initialTransport ? initial.repository : "");
+      }}>
+        <option value="https">HTTPS</option>
+        <option value="ssh">SSH</option>
+      </select></label>
+      <label>{transport === "ssh" ? "SSH repository URL" : "HTTPS repository URL"}
+        <input required type={transport === "ssh" ? "text" : "url"} value={source.repository}
+        placeholder={transport === "ssh" ? "git@git.example.com:team/repository.git" : "https://github.com/owner/repository"}
         onChange={(event) => set("repository", event.target.value)} /></label>
       <label>Skill file or folder<input value={source.skillPath} placeholder="Auto-detect SKILL.md"
         onChange={(event) => set("skillPath", event.target.value)} /></label>
@@ -466,6 +479,7 @@ function GitSkillForm({ skill, preset, working, receive }: {
       <label>Reviewed Codex rules file (optional)<input value={source.rulesPath} placeholder="path/to/command.rules"
         onChange={(event) => set("rulesPath", event.target.value)} /></label>
     </div>
+    {transport === "ssh" && <p className="hint">Copy the SSH clone URL from your Git host. Git uses this machine’s SSH configuration and agent.</p>}
     <button type="submit" disabled={working || !source.repository.trim() || (!!skill && !changed)}>
       {working ? "Working…" : skill ? "Import from updated source" : "Import Git skill"}
     </button>

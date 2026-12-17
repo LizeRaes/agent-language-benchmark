@@ -33,8 +33,7 @@ public class WorkspaceService {
     }
 
     public Path createAgentWorkspaceWithSkills(String runId, TaskDefinition task, LanguageId language, List<LanguageSkill> skills) throws IOException {
-        Path workspace = properties.workspacesDir().resolve(runId).resolve("agent");
-        Files.createDirectories(workspace);
+        Path workspace = createWorkspace(runId, "agent");
         Path source = task.languageDir(language);
         copyTree(source, workspace, path -> !isHiddenPath(source.relativize(path)));
         for (LanguageSkill skill : skills) {
@@ -45,7 +44,7 @@ public class WorkspaceService {
     }
 
     public Path createEvalWorkspace(String runId, Path agentWorkspace, TaskDefinition task, LanguageId language) throws IOException {
-        Path evalWorkspace = properties.workspacesDir().resolve(runId).resolve("eval");
+        Path evalWorkspace = createWorkspace(runId, "eval");
         copyTree(agentWorkspace, evalWorkspace, path -> true);
         LanguageTaskSpec spec = task.requireLanguage(language);
         Path languageDir = task.languageDir(language);
@@ -79,11 +78,35 @@ public class WorkspaceService {
         if (Files.isDirectory(local)) {
             return local;
         }
+        Path previous = properties.getPrivateDir().resolve("workspaces").resolve(runId).resolve(phase);
+        if (Files.isDirectory(previous)) {
+            return previous;
+        }
         Path restored = properties.getPrivateDir().resolve("legacy-data/workspaces").resolve(runId).resolve(phase);
         if (Files.isDirectory(restored)) {
             return restored;
         }
         return properties.getDataDir().resolve("workspaces").resolve(runId).resolve(phase);
+    }
+
+    private Path createWorkspace(String runId, String phase) throws IOException {
+        Path root = properties.workspacesDir();
+        Path data = properties.getDataDir().toAbsolutePath().normalize();
+        if (root.startsWith(data)) {
+            throw new IllegalArgumentException("The workspace directory must be outside the shareable data directory");
+        }
+        if (AlbProperties.workspacePathHasWhitespace(root)) {
+            throw new IllegalArgumentException("Set ALB_WORKSPACES_DIR to a private path without spaces");
+        }
+        Files.createDirectories(root);
+        Path workspace = root.toRealPath().resolve(runId).resolve(phase);
+        if (Files.exists(data) && workspace.startsWith(data.toRealPath())) {
+            throw new IllegalArgumentException("The workspace directory must be outside the shareable data directory");
+        }
+        if (AlbProperties.workspacePathHasWhitespace(workspace)) {
+            throw new IllegalArgumentException("Set ALB_WORKSPACES_DIR to a private path without spaces, including its resolved location");
+        }
+        return Files.createDirectories(workspace);
     }
 
     private boolean isHiddenPath(Path relative) {

@@ -754,10 +754,26 @@ public class RunRepository {
                 .listOfRows());
     }
 
-    public List<Map<String, Object>> listComparisons() {
-        return jdbc.sql(comparisonSelect() + " WHERE c.batch_id IS NULL ORDER BY c.created_at DESC")
+    public List<Map<String, Object>> listComparisons(boolean includeArchived) {
+        return jdbc.sql(comparisonSelect() + """
+                 WHERE c.batch_id IS NULL AND (:include_archived = 1 OR c.archived = 0)
+                 ORDER BY c.created_at DESC
+                """)
+                .param("include_archived", includeArchived ? 1 : 0)
                 .query()
                 .listOfRows();
+    }
+
+    public boolean updateComparisonPreferences(String id, Boolean favorite, Boolean archived) {
+        return jdbc.sql("""
+                UPDATE comparisons
+                SET favorite = COALESCE(:favorite, favorite), archived = COALESCE(:archived, archived)
+                WHERE id = :id
+                """)
+                .param("favorite", favorite == null ? null : favorite ? 1 : 0)
+                .param("archived", archived == null ? null : archived ? 1 : 0)
+                .param("id", id)
+                .update() != 0;
     }
 
     private String comparisonSelect() {

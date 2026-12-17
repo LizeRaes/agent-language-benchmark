@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { AgentStatus } from "../api";
 import ParameterValue, { parameterTone } from "./ParameterValue";
 import { useBatchCatalog, type Option, type Parameter } from "./useBatchCatalog";
+import { useDropdown } from "./useDropdown";
 
 export type { Option } from "./useBatchCatalog";
 
@@ -127,27 +128,7 @@ export function ModelControl({ agent, selected, onChange }: { agent: AgentStatus
 export function MultiSelect({ label, options, selected, onChange }: {
   label: string; options: Option[]; selected: string[]; onChange: (ids: string[]) => void;
 }) {
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    function outside(event: PointerEvent) {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape" && root.current?.contains(document.activeElement)) {
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    }
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
+  const { open, setOpen, root, trigger } = useDropdown();
   const picked = selected.map((id) => ({ id, label: options.find((option) => option.id === id)?.label ?? id })).filter((item) => item.label);
   return (
     <div ref={root} className={"parameter-select filter-menu task-picker" + (open ? " open" : "")}>

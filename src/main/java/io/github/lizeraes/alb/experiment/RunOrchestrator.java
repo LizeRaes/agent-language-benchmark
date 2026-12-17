@@ -225,7 +225,6 @@ public class RunOrchestrator {
             if (!repository.prepareQueuedRun(runId)) {
                 return;
             }
-            cancellation.limitDuration(timeout);
             live.start(runId, RunStatus.PREPARING.id());
             live.setStatus(runId, RunStatus.PREPARING.id(), "Setting up a fresh workspace");
             List<McpServers.Binding> bindings = new ArrayList<>();
@@ -307,6 +306,7 @@ public class RunOrchestrator {
                 }
                 live.markPromptSent(runId);
                 update(runId, Map.of("started_at", Instant.now().toString()));
+                cancellation.limitDuration(timeout);
                 agentResult = adapter.execute(new AgentExecutionRequest(
                         runId,
                         agentWorkspace,
@@ -327,6 +327,7 @@ public class RunOrchestrator {
                         bindings.stream().map(mcp::codexBinding).toList()
                 ), cancellation);
             } finally {
+                cancellation.clearDurationLimit();
                 sampler.interrupt();
                 Long activeMillis = live.markAgentFinished(runId);
                 if (activeMillis != null) {
@@ -334,6 +335,8 @@ public class RunOrchestrator {
                 }
                 if (skillUsage != null) metrics.addAll(skillUsage.metrics());
             }
+            update(runId, Map.of("agent_exit_code", agentResult.command().exitCode(),
+                    "agent_timed_out", agentResult.command().timedOut() ? 1 : 0));
             live.sampleWorkspace(runId, agentWorkspace, diffs);
             if (agentResult.resolvedModel() != null && !agentResult.resolvedModel().isBlank()) {
                 update(runId, Map.of("model_snapshot", agentResult.resolvedModel()));
@@ -352,7 +355,9 @@ public class RunOrchestrator {
                 return;
             }
             if (agentResult.command().timedOut() || cancellation.isTimedOut()) {
-                finish(runId, RunStatus.TIMED_OUT, "timeout", "Run reached its time limit", false, null, metrics, agentResult);
+                String note = agentResult.command().timedOut() && !cancellation.isTimedOut()
+                        ? "Agent reached its time limit" : "Batch reached its time limit";
+                finish(runId, RunStatus.TIMED_OUT, "timeout", note, false, null, metrics, agentResult);
                 return;
             }
 
@@ -376,13 +381,13 @@ public class RunOrchestrator {
             storeText(runId, "diff", "solution.diff", diff.fullDiff());
 
             live.setStatus(runId, RunStatus.EVALUATING.id(), "Running hidden tests");
-            update(runId, Map.of("status", RunStatus.EVALUATING.id(), "agent_exit_code", agentResult.command().exitCode()));
+            update(runId, Map.of("status", RunStatus.EVALUATING.id()));
             Path evalWorkspace = workspaces.createEvalWorkspace(runId, agentWorkspace, task, attempt.language());
             update(runId, Map.of("eval_workspace_path", "workspaces/" + runId + "/eval"));
             Path testOut = artifacts.resolve(runId, "acceptance-stdout.log");
             Path testErr = artifacts.resolve(runId, "acceptance-stderr.log");
             AcceptanceEvaluator.EvaluationResult evaluation = evaluator.evaluate(
-                    task, attempt.language(), evalWorkspace, testOut, testErr, timeout, cancellation);
+                    task, attempt.language(), evalWorkspace, testOut, testErr, properties.getDefaultTimeout(), cancellation);
             persistArtifact(runId, "acceptance-stdout", testOut, "text/plain");
             persistArtifact(runId, "acceptance-stderr", testErr, "text/plain");
             TestTotals totals = evaluation.totals();
@@ -402,7 +407,7 @@ public class RunOrchestrator {
                             task,
                             attempt.language(),
                             evalWorkspace,
-                            timeout,
+                            properties.getDefaultTimeout(),
                             cancellation,
                             perf,
                             seed,
@@ -422,7 +427,7 @@ public class RunOrchestrator {
                 return;
             }
             if (cancellation.isTimedOut()) {
-                finish(runId, RunStatus.TIMED_OUT, "timeout", "Run reached its time limit", false, evaluation, metrics, agentResult);
+                finish(runId, RunStatus.TIMED_OUT, "timeout", "Batch reached its time limit", false, evaluation, metrics, agentResult);
                 return;
             }
             if (evaluation.infrastructureFailure()) {

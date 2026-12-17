@@ -173,6 +173,12 @@ export type TaskSummary = {
   languages: string[];
   hasPerformance?: boolean;
   performanceLanguages?: string[];
+  expectedTime?: {
+    agentSeconds: number;
+    sampleCount: number;
+    scope: "task" | "category" | "all" | "assumption";
+    fromTimeouts?: boolean;
+  };
   performance?: {
     kind: string;
     warmupIterations: number;
@@ -214,6 +220,8 @@ export type ExperimentRow = {
   active_runs: number;
   invalid_runs?: number;
   archived_runs?: number;
+  archived?: boolean;
+  favorite?: boolean;
   matrix?: ExperimentMatrix;
   batchId?: string;
   batch_id?: string;

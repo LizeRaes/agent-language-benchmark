@@ -28,6 +28,7 @@ public class SpendEstimator {
     private static final long DEFAULT_INPUT = 10_000;
     private static final long DEFAULT_OUTPUT = 2_000;
     private static final double DEFAULT_SECONDS = 60;
+    private static final double TIMEOUT_DURATION_MULTIPLIER = 1.5;
     // Used only when neither history nor a rate in the price book is available.
     private static final double GENERIC_DEFAULT_USD = 0.06;
     private static final List<String> ACTIVE = List.of("queued", "preparing", "agent_running", "evaluating", "paused", "running");
@@ -43,12 +44,17 @@ public class SpendEstimator {
     }
 
     public record Estimate(double costUsd, double agentSeconds, boolean assumedCost, boolean assumedTime) {}
+    public record TaskTimeEstimate(double agentSeconds, int sampleCount, String scope, boolean fromTimeouts) {}
     public record RunEstimate(double spentUsd, Estimate total, String method) {}
     public record BatchSpend(double estimatedUsd, double projectedUsd, double agentSeconds,
                              int pricedRuns, int imputedRuns, int assumedRuns) {}
 
     record Key(String task, String category, String agent, String skill, String mcp, String model) {}
-    record Sample(Key key, Double usd, Double seconds) {}
+    record Sample(Key key, Double usd, Double seconds, boolean timedOut) {
+        Sample(Key key, Double usd, Double seconds) {
+            this(key, usd, seconds, false);
+        }
+    }
     private record Entry(Map<String, Object> row, Key key, Double direct, Double seconds) {}
 
     public Ledger ledger() {
@@ -58,6 +64,24 @@ public class SpendEstimator {
     public Estimate forecast(List<PlannedAttempt> attempts) {
         Ledger ledger = ledger();
         return total(attempts.stream().map(ledger::forecast).toList());
+    }
+
+    public Map<String, TaskTimeEstimate> taskTimes() {
+        var samples = ledger().samples;
+        Map<String, TaskTimeEstimate> estimates = new LinkedHashMap<>();
+        for (var task : tasks.all()) {
+            estimates.put(task.id(), taskTime(task.id(), task.category().id(), samples));
+        }
+        return estimates;
+    }
+
+    static TaskTimeEstimate taskTime(String task, String category, List<Sample> samples) {
+        var target = new Key(task, category, null, null, null, null);
+        var durations = durationCohort(target, samples);
+        if (durations.isEmpty()) return new TaskTimeEstimate(DEFAULT_SECONDS, 0, "assumption", false);
+        var reference = durations.getFirst().key();
+        String scope = same(task, reference.task()) ? "task" : same(category, reference.category()) ? "category" : "all";
+        return new TaskTimeEstimate(meanDuration(durations), durations.size(), scope, durations.getFirst().timedOut());
     }
 
     public Map<String, BatchSpend> byExperiment() {
@@ -98,11 +122,14 @@ public class SpendEstimator {
                 var config = RunViews.configuration(row, json);
                 var key = key(row, config);
                 Double direct = directCost(row);
-                boolean completed = completedWork(text(row.get("status")));
+                String status = text(row.get("status"));
+                boolean completed = completedWork(status);
                 Double seconds = elapsed(row, config, now);
                 entries.put(text(row.get("run_id")), new Entry(row, key, direct, seconds));
                 if (completed && !positive(row.get("archived")) && (direct != null || seconds != null)) {
                     history.add(new Sample(key, direct, seconds != null && seconds > 0 ? seconds : null));
+                } else if ("timed_out".equals(status) && !positive(row.get("archived")) && seconds != null && seconds > 0) {
+                    history.add(new Sample(key, null, seconds, true));
                 }
             }
             samples = List.copyOf(history);
@@ -192,17 +219,35 @@ public class SpendEstimator {
 
     static Estimate forecastFor(Key target, List<Sample> samples) {
         var costs = cohort(target, samples, sample -> sample.usd() != null);
-        var durations = cohort(target, samples, sample -> sample.seconds() != null);
+        var durations = durationCohort(target, samples);
         double usd = costs.isEmpty() ? assumption(target) : costs.stream().mapToDouble(Sample::usd).average().orElseThrow();
-        double seconds = durations.isEmpty() ? DEFAULT_SECONDS : durations.stream().mapToDouble(Sample::seconds).average().orElseThrow();
+        double seconds = durations.isEmpty() ? DEFAULT_SECONDS : meanDuration(durations);
         return new Estimate(usd, seconds, costs.isEmpty(), durations.isEmpty());
     }
 
     private static List<Sample> cohort(Key target, List<Sample> samples, Predicate<Sample> hasMetric) {
+        return preferSettings(target, scope(target, samples, hasMetric));
+    }
+
+    private static List<Sample> durationCohort(Key target, List<Sample> samples) {
+        var durations = scope(target, samples, sample -> sample.seconds() != null);
+        var completed = durations.stream().filter(sample -> !sample.timedOut()).toList();
+        return preferSettings(target, completed.isEmpty() ? durations : completed);
+    }
+
+    private static double meanDuration(List<Sample> durations) {
+        return durations.stream().mapToDouble(sample -> sample.seconds() * (sample.timedOut() ? TIMEOUT_DURATION_MULTIPLIER : 1))
+                .average().orElseThrow();
+    }
+
+    private static List<Sample> scope(Key target, List<Sample> samples, Predicate<Sample> hasMetric) {
         List<Sample> available = samples.stream().filter(hasMetric).toList();
         List<Sample> sameTask = matching(available, key -> same(target.task(), key.task()));
         List<Sample> sameCategory = sameTask.isEmpty() ? matching(available, key -> same(target.category(), key.category())) : sameTask;
-        List<Sample> scope = sameCategory.isEmpty() ? available : sameCategory;
+        return sameCategory.isEmpty() ? available : sameCategory;
+    }
+
+    private static List<Sample> preferSettings(Key target, List<Sample> scope) {
         List<Sample> agent = prefer(scope, key -> same(target.agent(), key.agent()));
         List<Sample> skill = prefer(agent, key -> same(target.skill(), key.skill()));
         return prefer(skill, key -> same(target.mcp(), key.mcp()));

@@ -9,6 +9,7 @@ import {
 } from "../../comparison/overview";
 import { getJson, postJson, statusLabel } from "../../api";
 import ExperimentContext from "../../components/ExperimentContext";
+import MetricSelect from "../../components/MetricSelect";
 
 export function ConfigurationOverview({ comparisonId, revision, onAdded }: {
   comparisonId: string; revision: number; onAdded: () => void;
@@ -51,6 +52,13 @@ export function ConfigurationOverview({ comparisonId, revision, onAdded }: {
   const axes = varyingAxes.filter(({ id }) => chosen.includes(id));
   const heatmapAxes = heatmapVariables(varyingAxes, chosen, heatmapAxisPriority);
   const context = overviewContext(data);
+  const explicitVariables = new Set(data.analysis?.variables ?? data.plannedVariables);
+  const configurationStart = data.parameters.findIndex(({ id }) => id === "agentSettings");
+  const collapsedVaryingLabels = new Set(
+    (configurationStart < 0 ? [] : data.parameters.slice(configurationStart))
+      .filter(({ id }) => !explicitVariables.has(id))
+      .map(({ label }) => label)
+  );
   const groups = combinations(data);
   const columns = data.parameters.filter((parameter) => context.varying.some((item) => item.label === parameter.label)
     || context.incomplete.includes(parameter.label));
@@ -58,7 +66,7 @@ export function ConfigurationOverview({ comparisonId, revision, onAdded }: {
   return <div className="overview-stack configuration-overview">
     {error && <p className="notice bad" role="alert">{error}</p>}
     <section className="card">
-      <ExperimentContext context={context} />
+      <ExperimentContext context={context} collapsedVaryingLabels={collapsedVaryingLabels} />
       {pools.length > 0 && <details className="configuration-suggestions">
         <summary>Pooled versions ({pools.length})</summary>
         <ul>{pools.map((pool) => <li key={pool.parameter + pool.label}>
@@ -103,9 +111,7 @@ export function ConfigurationOverview({ comparisonId, revision, onAdded }: {
       <div className="configuration-chart-heading">
         <h2>Exploratory results</h2>
         <Link to={`/design?id=${encodeURIComponent(comparisonId)}#analysis-setup`}>Edit analysis setup</Link>
-        <label>Output metric<select value={metric.id} onChange={(event) => setMetricId(event.target.value)}>
-          {data.metrics.map(({ id, label }) => <option key={id} value={id}>{id === COST ? "Cost (list-price estimate)" : label}</option>)}
-        </select></label>
+        <label>Output metric<MetricSelect metrics={data.metrics} value={metric.id} onChange={setMetricId} /></label>
         {heatmapAxes.length === 2 && <label>Heatmap values<select value={adjustedHeatmap ? "adjusted" : "raw"}
           onChange={(event) => setAdjustedHeatmap(event.target.value === "adjusted")}>
           <option value="raw">Raw averages</option><option value="adjusted">Change from baseline*</option>

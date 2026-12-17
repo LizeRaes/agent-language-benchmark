@@ -49,6 +49,34 @@ class SpendEstimatorTest {
     }
 
     @Test
+    void estimatesCatalogTimesAcrossAgentsAndSettingsWithLabeledFallbacks() {
+        var first = new SpendEstimator.Sample(new SpendEstimator.Key("task", "bug", "codex", "skill", "mcp", null), null, 10.0);
+        var second = new SpendEstimator.Sample(new SpendEstimator.Key("task", "bug", "gemini", "without", "without", null), null, 30.0);
+        var other = new SpendEstimator.Sample(new SpendEstimator.Key("other", "bug", "codex", "skill", "mcp", null), null, 50.0);
+        var untimed = new SpendEstimator.Sample(first.key(), 1.0, null);
+        var samples = List.of(first, second, other, untimed);
+
+        assertEquals(new SpendEstimator.TaskTimeEstimate(20, 2, "task", false), SpendEstimator.taskTime("task", "bug", samples));
+        assertEquals(new SpendEstimator.TaskTimeEstimate(30, 3, "category", false), SpendEstimator.taskTime("new", "bug", samples));
+        assertEquals(new SpendEstimator.TaskTimeEstimate(30, 3, "all", false), SpendEstimator.taskTime("new", "feature", samples));
+        assertEquals(new SpendEstimator.TaskTimeEstimate(60, 0, "assumption", false), SpendEstimator.taskTime("new", "bug", List.of(untimed)));
+    }
+
+    @Test
+    void usesScaledTimeoutsOnlyUntilTheTaskHasCompletedDurations() {
+        var target = new SpendEstimator.Key("task", "bug", "codex", "skill", "mcp", null);
+        var timedOut = new SpendEstimator.Sample(target, null, 120.0, true);
+        var otherTask = new SpendEstimator.Sample(new SpendEstimator.Key("other", "bug", "codex", "skill", "mcp", null), 1.0, 40.0);
+        var otherAgent = new SpendEstimator.Sample(new SpendEstimator.Key("task", "bug", "gemini", "without", "without", null), 2.0, 150.0);
+        assertEquals(new SpendEstimator.TaskTimeEstimate(180, 1, "task", true),
+                SpendEstimator.taskTime("task", "bug", List.of(timedOut, otherTask)));
+        assertEquals(180, SpendEstimator.forecastFor(target, List.of(timedOut, otherTask)).agentSeconds());
+        assertEquals(new SpendEstimator.TaskTimeEstimate(150, 1, "task", false),
+                SpendEstimator.taskTime("task", "bug", List.of(timedOut, otherTask, otherAgent)));
+        assertEquals(150, SpendEstimator.forecastFor(target, List.of(timedOut, otherTask, otherAgent)).agentSeconds());
+    }
+
+    @Test
     void proratesInterruptedWorkAndKeepsQueuedForecastOutOfAccruedSpend() {
         var json = JsonMapper.builder().build();
         var estimator = new SpendEstimator(null, new TaskCatalog(new AlbProperties(), json), json);

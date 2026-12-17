@@ -189,7 +189,7 @@ export type AnalyzeReport = {
   };
 };
 
-export const DEFAULT_HEAT_METRIC = "agent.wall_clock_ms";
+export const DEFAULT_HEAT_METRIC = "cost.list_price_cents";
 
 export const DEFAULT_QUERY: AnalyzeQuery = {
   compare: "language",

@@ -300,6 +300,7 @@ pre, .log {
 .live-card { overflow: hidden; min-width: 0; }
 .live-card.busy { border-color: rgba(61, 156, 240, 0.45); }
 .live-card.working { border-color: rgba(61, 156, 240, 0.7); }
+.live-card.timed-out { border-color: rgba(234, 93, 105, 0.7); }
 .live-card.queued { border-color: var(--line); opacity: 0.88; }
 .live-head { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .live-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px; align-items: baseline; min-width: 0; }
@@ -362,6 +363,17 @@ button.compact { padding: 6px 10px; font-size: 12px; }
 .live-preview { max-height: 220px; }
 a.experiment-card { color: inherit; display: block; }
 a.experiment-card:hover { border-color: var(--accent); }
+.comparison-groups { display: grid; gap: 20px; }
+.comparison-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) {
+  .comparison-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .comparison-card-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.archived-comparisons > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.archived-comparisons[open] > summary { margin-bottom: 12px; }
+.icon-btn.favorite-star { color: #f0c855; }
 .chip {
   display: inline-block;
   padding: 2px 8px;
@@ -862,28 +874,27 @@ button.preset:hover { border-color: var(--accent); }
   gap: 8px;
 }
 .menu-wrap { position: relative; }
-.menu {
+.menu, .filter-menu-body {
   position: absolute;
-  right: 0;
   top: 36px;
-  z-index: 20;
   min-width: 200px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
   box-shadow: var(--shadow);
 }
-.menu a, .menu .text-btn {
+.menu { right: 0; z-index: 20; padding: 8px; gap: 4px; font-size: 13px; }
+.menu > :is(a, button) {
+  font: inherit;
+  background: none;
   text-align: left;
   padding: 6px 8px;
   border-radius: 6px;
   color: var(--text);
 }
-.menu a:hover, .menu .text-btn:hover { background: var(--panel-2); }
+.menu > :is(a, button:enabled):hover { background: var(--panel-2); }
 
 .filter-toolbar {
   position: sticky;
@@ -911,19 +922,10 @@ button.preset:hover { border-color: var(--accent); }
 }
 .filter-menu.open .filter-menu-toggle { border-color: var(--accent); }
 .filter-menu-body {
-  position: absolute;
-  top: 36px;
   left: 0;
   z-index: 12;
-  min-width: 200px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
   padding: 10px;
-  display: flex;
-  flex-direction: column;
   gap: 6px;
-  box-shadow: var(--shadow);
 }
 .filter-inline {
   flex-direction: row;
@@ -1483,6 +1485,8 @@ button.batch-pause { background: #f0c855; border: 1px solid #f6d780; color: #211
 .parameter-option[data-parameter-tone] input { accent-color: var(--parameter-color); }
 .experiment-context-columns > * { min-width: 0; overflow-wrap: anywhere; }
 .experiment-context-columns dd { margin-inline-start: 0; }
+.varying-parameter-details { margin-top: 8px; }
+.varying-parameter-details > summary { cursor: pointer; }
 .experiment-context-columns .parameter-value {
   margin: 1px 3px 1px 0;
   padding: 1px 5px;
@@ -1517,6 +1521,37 @@ button.batch-pause { background: #f0c855; border: 1px solid #f6d780; color: #211
 .configuration-chart-heading { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 12px; }
 .configuration-chart-heading h2, .configuration-chart-heading h3 { margin: 0 auto 0 0; }
 .configuration-chart-heading h3 { font-size: 1.125rem; }
+
+.metric-select .metric-highlight { font-weight: 650; }
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .metric-select, .metric-select::picker(select) { appearance: base-select; }
+  .metric-select::picker(select) {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    padding: 4px;
+    font: inherit;
+  }
+  .metric-select option {
+    position: relative;
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    padding: 6px 8px 6px 28px;
+    border-radius: 6px;
+  }
+  .metric-select option:is(:hover, :focus-visible) { background: var(--panel-2); }
+  .metric-select option::checkmark { position: absolute; inset-inline-start: 8px; }
+  .metric-option-category {
+    margin-inline-start: auto;
+    color: var(--muted);
+    text-align: right;
+    white-space: nowrap;
+    font-weight: 400;
+  }
+}
 .configuration-baseline { color: var(--muted); font-size: 0.875rem; }
 .configuration-column-baseline { display: block; font-weight: normal; }
 .configuration-bars { display: grid; gap: 8px; }

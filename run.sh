@@ -66,8 +66,17 @@ if [[ ! -d frontend/node_modules ]]; then
   (cd frontend && npm install)
 fi
 
+runtime="$(mktemp -d "${TMPDIR:-/tmp}/alb-dashboard.XXXXXXXX")"
+trap 'rm -rf -- "$runtime"' EXIT
+
 echo "Building dashboard…"
-(cd frontend && npm run build)
+(cd frontend && npm run build -- --outDir "$runtime/frontend")
+mvn -q -DskipTests "-Dalb.build.directory=$runtime/build" package
+dashboard_jars=("$runtime/build/"*.jar)
+if [[ ${#dashboard_jars[@]} -ne 1 || ! -f "${dashboard_jars[0]}" ]]; then
+  echo "Expected one dashboard JAR in $runtime/build." >&2
+  exit 1
+fi
 
 mkdir -p data
 
@@ -78,7 +87,14 @@ echo "  Live monitor:  http://localhost:${PORT}/live"
 echo "  API health:    http://localhost:${PORT}/api/health"
 echo
 
-if [[ "${PORT}" != "8085" ]]; then
-  exec mvn -q spring-boot:run -Dspring-boot.run.arguments="--server.port=${PORT}"
-fi
-exec mvn -q spring-boot:run
+export ALB_FRONTEND_DIR="${ALB_FRONTEND_DIR:-$runtime/frontend}"
+java -jar "${dashboard_jars[0]}" "--server.port=$PORT" "$@" &
+dashboard_pid=$!
+stop_dashboard() {
+  kill -TERM "$dashboard_pid" 2>/dev/null || true
+  wait "$dashboard_pid" 2>/dev/null || true
+  exit "$1"
+}
+trap 'stop_dashboard 130' INT
+trap 'stop_dashboard 143' TERM
+wait "$dashboard_pid"

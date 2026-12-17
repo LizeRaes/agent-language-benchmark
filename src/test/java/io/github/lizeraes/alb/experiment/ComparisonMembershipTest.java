@@ -62,6 +62,24 @@ class ComparisonMembershipTest {
     JsonMapper json;
 
     @Test
+    void archivesFavoritesWithoutLosingTheirStarOrEditableName() {
+        var comparison = experiments.createGroup("Original name", null, List.of(), List.of());
+        String id = (String) comparison.get("id");
+        assertEquals(false, comparison.get("favorite"));
+        assertEquals(false, comparison.get("archived"));
+        experiments.updateComparisonPreferences(id, true, null);
+        experiments.updateComparisonPreferences(id, null, true);
+        assertEquals(false, experiments.listComparisons().stream().anyMatch(row -> id.equals(row.get("id"))));
+        assertEquals(true, experiments.listComparisons(true).stream().anyMatch(row -> id.equals(row.get("id"))));
+        var renamed = experiments.rename(id, "Renamed", null);
+        assertEquals("Renamed", renamed.get("name"));
+        assertEquals(true, renamed.get("archived"));
+        var restored = experiments.updateComparisonPreferences(id, null, false);
+        assertEquals(true, restored.get("favorite"));
+        assertEquals(false, restored.get("archived"));
+    }
+
+    @Test
     void repeatedConfirmationReturnsPersistedReceiptAfterAddingExactEvidence() {
         var request = new ExperimentRequest(List.of("unit-converter-bug-fix"), List.of("python"), List.of("claude-code"),
                 List.of(""), List.of("baseline"), 1, 1, Duration.ofMinutes(2), null, false,
@@ -125,6 +143,28 @@ class ComparisonMembershipTest {
         var runs = repository.listRuns(null, null, null, null, null, null, false, saved.id());
         assertEquals(expected, builder.primaryEvidence(saved.id(), runs).stream()
                 .map(run -> run.get("id").toString()).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
+    void excludesInterventionsFromAllSourcesAndRestoresMembershipWhenCleared() {
+        String batch = UUID.randomUUID().toString();
+        String baseline = insertRun(batch, 1, 1801);
+        String withSkill = insertRun(batch, 2, 1802);
+        String withMcp = insertRun(batch, 3, 1803);
+        jdbc.sql("UPDATE runs SET skill_id = 'git-example' WHERE id = :id").param("id", withSkill).update();
+        jdbc.sql("""
+                UPDATE runs SET config_json = '{"mcp":"example"}' WHERE id = :id
+                """).param("id", withMcp).update();
+        var all = List.of(baseline, withSkill, withMcp);
+        var sources = new ComparisonBuilderService.Sources(List.of(withSkill), Map.of(batch, all), List.of(), List.of(withMcp), true, true);
+        var draft = new ComparisonBuilderService.Draft("Baseline only", null, null, 0, sources, null);
+        var saved = builder.save(null, draft, false);
+        assertEquals(List.of(baseline), repository.comparisonMembers(saved.id()));
+        assertEquals(Set.of(withSkill, withMcp), builder.coverage(saved.draft()).parameterExcluded().stream()
+                .filter(all::contains).collect(java.util.stream.Collectors.toSet()));
+        var restored = new ComparisonBuilderService.Sources(sources.manual(), sources.batches(), sources.excluded(), sources.matching(), false, false);
+        builder.save(saved.id(), new ComparisonBuilderService.Draft(draft.name(), null, null, saved.draft().revision(), restored, null), false);
+        assertEquals(Set.copyOf(all), Set.copyOf(repository.comparisonMembers(saved.id())));
     }
 
     @Test

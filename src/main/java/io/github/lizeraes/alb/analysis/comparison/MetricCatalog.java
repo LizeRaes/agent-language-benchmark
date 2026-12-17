@@ -134,6 +134,8 @@ public final class MetricCatalog {
                 require(TOKENS_REASONING),
                 require(TIME_MS),
                 require(SKILL_ACCESSES),
+                require(TURNS),
+                require(TOOL_CALLS),
                 require(LIST_PRICE_CENTS),
                 require(COST_API_EQUIVALENT),
                 require(COST),

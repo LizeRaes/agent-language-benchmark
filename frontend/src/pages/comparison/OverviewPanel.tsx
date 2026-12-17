@@ -17,12 +17,15 @@ import {
   toneFor
 } from "../../comparison/encoding";
 import { derivedFindings, inclusionCaption, valueOf } from "../../comparison/findings";
+import { metricOptions } from "../../comparison/metricOptions";
 import { languageName, shortAgent } from "../../tags";
 
 const HEAT_METRICS = [
   "agent.wall_clock_ms",
   "cost.list_price_cents",
   "code.lines_changed",
+  "agent.turns",
+  "agent.tool_calls",
   "tokens.total",
   "skill.observed_accesses",
   "success_rate"
@@ -94,10 +97,10 @@ export function OverviewPanel({
           <h2>Agent × Language</h2>
         </div>
         <div className="metric-radios">
-          {heatOptions.map((id) => (
+          {heatOptions.map(({ id, label, highlighted }) => (
             <label key={id} className={focusMetric === id ? "on" : ""}>
               <input type="radio" name="heat-metric" checked={focusMetric === id} onChange={() => setFocusMetric(id)} />
-              {heatLabel(id, report)}
+              {highlighted ? <strong>{label}</strong> : label}
             </label>
           ))}
         </div>
@@ -620,7 +623,7 @@ function heatLabel(id: string, report?: AnalyzeReport): string {
   return id.replace("runtime.", "").replaceAll("_", " ");
 }
 
-function heatMetricIds(report: AnalyzeReport, focusMetric: string): string[] {
+function heatMetricIds(report: AnalyzeReport, focusMetric: string) {
   const ids = [...HEAT_METRICS];
   const present = new Set<string>();
   for (const point of report.interaction) {
@@ -638,7 +641,7 @@ function heatMetricIds(report: AnalyzeReport, focusMetric: string): string[] {
   if (focusMetric && !ids.includes(focusMetric) && (focusMetric.startsWith("runtime.") || focusMetric.startsWith("track.") || report.metrics.some((item) => item.id === focusMetric))) {
     ids.push(focusMetric);
   }
-  return ids;
+  return metricOptions(ids.map((id) => ({ id, label: heatLabel(id, report) })), present);
 }
 
 function heatCaption(point: InteractionPoint | undefined, metric: string, matched: boolean): string {

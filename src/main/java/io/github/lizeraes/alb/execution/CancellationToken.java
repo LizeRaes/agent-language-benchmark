@@ -39,6 +39,10 @@ public final class CancellationToken {
         budget = new RunBudget(Instant.now().plus(duration), pausedDuration());
     }
 
+    public void clearDurationLimit() {
+        budget = null;
+    }
+
     public void pause() {
         if (paused.compareAndSet(false, true)) {
             pauseStarted = Instant.now();

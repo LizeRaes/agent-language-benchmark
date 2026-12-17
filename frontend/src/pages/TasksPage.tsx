@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { getJson, postJson, putJson, type TaskDetail, type TaskFile, type TaskSummary } from "../api";
+import { formatAgentTime } from "../components/EstimateSummary";
 
 import { taskCategories as CATEGORIES } from "../taskCategories";
 
@@ -24,7 +25,7 @@ export default function TasksPage() {
   });
 
   async function refreshList(selectId?: string) {
-    const rows = await getJson<TaskSummary[]>("/api/tasks");
+    const rows = await getJson<TaskSummary[]>("/api/tasks?includeExpectedTime=true");
     setTasks(rows);
     const next = selectId || selected || rows[0]?.id || null;
     setSelected(next);
@@ -90,7 +91,7 @@ export default function TasksPage() {
       if (["task.json", "prompt.md", "spec.md"].includes(next.name)) {
         const refreshed = await getJson<TaskDetail>(`/api/tasks/${selected}`);
         setDetail(refreshed);
-        setTasks((current) => current.map((task) => task.id === refreshed.id ? refreshed : task));
+        await refreshList(refreshed.id);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -117,6 +118,7 @@ export default function TasksPage() {
 
   const dirty = file && !file.binary && draft !== (file.content ?? "");
   const groupedTree = useMemo(() => detail?.tree ?? [], [detail]);
+  const selectedTime = tasks.find((task) => task.id === detail?.id)?.expectedTime;
 
   return (
     <div>
@@ -185,6 +187,7 @@ export default function TasksPage() {
                 <strong>{task.title}</strong>
                 <span className="badge">{task.categoryLabel}</span>
                 <div className="split">{task.id} · {task.languages.join(", ")} · {task.hasPerformance ? "Performance harness present" : "No performance harness"}</div>
+                <TaskTime estimate={task.expectedTime} className="split" />
               </button>
             ))}
           </div>
@@ -200,6 +203,7 @@ export default function TasksPage() {
               </div>
               <p>{detail.summary}</p>
               <p className="lede">{detail.id} · family {detail.family} · v{detail.version}</p>
+              <TaskTime estimate={selectedTime} className="lede" />
               {detail.languageSpecs && (
                 <div className="lang-commands">
                   {Object.values(detail.languageSpecs).map((spec) => (
@@ -260,4 +264,17 @@ export default function TasksPage() {
       </div>
     </div>
   );
+}
+
+function TaskTime({ estimate, className }: { estimate: TaskSummary["expectedTime"]; className: string }) {
+  if (!estimate) return null;
+  const label = {
+    task: "this task",
+    category: "same category",
+    all: "across tasks"
+  };
+  const basis = estimate.scope === "assumption" ? "default estimate"
+    : `n=${estimate.sampleCount} · ${label[estimate.scope]}`;
+  return <div className={className}>Expected agent time {formatAgentTime(estimate.agentSeconds)} · {basis}
+    {estimate.fromTimeouts && " · 1.5× timed-out runs"}</div>;
 }

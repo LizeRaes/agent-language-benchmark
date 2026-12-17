@@ -16,10 +16,13 @@ function ExperimentList() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    getJson<ExperimentRow[]>("/api/comparisons")
+    getJson<ExperimentRow[]>("/api/comparisons?includeArchived=true")
       .then(setExperiments)
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
+  const favorites = experiments.filter((item) => item.favorite && !item.archived);
+  const active = experiments.filter((item) => !item.favorite && !item.archived);
+  const archived = experiments.filter((item) => item.archived);
 
   return (
     <div>
@@ -37,25 +40,44 @@ function ExperimentList() {
           </p>
         </div>
       ) : (
-        <div className="live-grid">
-          {experiments.map((experiment) => (
-            <Link key={experiment.id} to={`/results/${experiment.id}`} className="card experiment-card">
-              <h2>{comparisonTitle(experiment)}</h2>
-              <div className="metric">{Number(experiment.run_count ?? 0)}<small>runs included</small></div>
-              <p className="lede" style={{ margin: "8px 0 12px" }}>{formatDate(experiment.created_at)}</p>
-              {experiment.description ? <p style={{ margin: "0 0 12px" }}>{experiment.description}</p> : null}
-              <p className="lede" style={{ margin: "0 0 12px" }}>{experiment.summary}</p>
-              <div className="row" style={{ gap: 8 }}>
-                <span className={`badge ${badge(experiment.status)}`}>{experimentStatus(experiment.status)}</span>
-                <span className="split" style={{ margin: 0 }}>
-                  {Number(experiment.successes ?? 0)} passed
-                  {Number(experiment.invalid_runs ?? 0) > 0 ? ` · ${experiment.invalid_runs} invalid` : ""}
-                </span>
-              </div>
-            </Link>
-          ))}
+        <div className="comparison-groups">
+          {favorites.length > 0 && <section aria-labelledby="favorite-comparisons">
+            <h2 id="favorite-comparisons">Favorites</h2>
+            <ComparisonCards experiments={favorites} />
+          </section>}
+          {active.length > 0 && <section aria-labelledby="active-comparisons">
+            <h2 id="active-comparisons">Comparisons</h2>
+            <ComparisonCards experiments={active} />
+          </section>}
+          {archived.length > 0 && <details className="archived-comparisons">
+            <summary>Archived comparisons ({archived.length})</summary>
+            <ComparisonCards experiments={archived} />
+          </details>}
         </div>
       )}
+    </div>
+  );
+}
+
+function ComparisonCards({ experiments }: { experiments: ExperimentRow[] }) {
+  return (
+    <div className="comparison-card-grid">
+      {experiments.map((experiment) => (
+        <Link key={experiment.id} to={`/results/${experiment.id}`} className="card experiment-card">
+          <h2>{comparisonTitle(experiment)}</h2>
+          <div className="metric">{Number(experiment.run_count ?? 0)}<small>runs included</small></div>
+          <p className="lede" style={{ margin: "8px 0 12px" }}>{formatDate(experiment.created_at)}</p>
+          {experiment.description ? <p style={{ margin: "0 0 12px" }}>{experiment.description}</p> : null}
+          <p className="lede" style={{ margin: "0 0 12px" }}>{experiment.summary}</p>
+          <div className="row" style={{ gap: 8 }}>
+            <span className={`badge ${badge(experiment.status)}`}>{experimentStatus(experiment.status)}</span>
+            <span className="split" style={{ margin: 0 }}>
+              {Number(experiment.successes ?? 0)} passed
+              {Number(experiment.invalid_runs ?? 0) > 0 ? ` · ${experiment.invalid_runs} invalid` : ""}
+            </span>
+          </div>
+        </Link>
+      ))}
     </div>
   );
 }

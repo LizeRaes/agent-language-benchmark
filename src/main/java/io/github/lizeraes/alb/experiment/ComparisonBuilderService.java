@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -55,9 +56,14 @@ public class ComparisonBuilderService {
         this.spend = spend;
     }
 
-    public record Sources(List<String> manual, Map<String, List<String>> batches, List<String> excluded, List<String> matching) {
+    public record Sources(List<String> manual, Map<String, List<String>> batches, List<String> excluded, List<String> matching,
+                          Boolean excludeSkills, Boolean excludeMcp) {
         public Sources(List<String> manual, Map<String, List<String>> batches, List<String> excluded) {
             this(manual, batches, excluded, null);
+        }
+
+        public Sources(List<String> manual, Map<String, List<String>> batches, List<String> excluded, List<String> matching) {
+            this(manual, batches, excluded, matching, false, false);
         }
 
         public Sources {
@@ -65,6 +71,8 @@ public class ComparisonBuilderService {
             batches = batches == null ? Map.of() : batches;
             excluded = excluded == null ? List.of() : excluded.stream().distinct().toList();
             matching = matching == null ? List.of() : matching.stream().distinct().toList();
+            excludeSkills = Boolean.TRUE.equals(excludeSkills);
+            excludeMcp = Boolean.TRUE.equals(excludeMcp);
         }
 
         Set<String> contributed() {
@@ -106,7 +114,8 @@ public class ComparisonBuilderService {
                               List<String> pending, List<String> contextDifferences, int remaining, int toLaunch,
                               String status, String blocker) {}
 
-    public record Coverage(List<CoverageRow> rows, List<Evidence> evidence, Map<String, SpendEstimator.Estimate> estimates) {}
+    public record Coverage(List<CoverageRow> rows, List<Evidence> evidence, Map<String, SpendEstimator.Estimate> estimates,
+                           Set<String> parameterExcluded) {}
     public record BatchPreview(List<String> all, List<String> matching, int outside, int unknown, int pending, int ineligible) {}
     public record Options(List<String> configurationIds, boolean reuse, List<String> chosen, Integer extra) {}
     public record ReviewRow(Configuration configuration, List<String> candidates, List<String> reuse,
@@ -149,7 +158,8 @@ public class ComparisonBuilderService {
             membership.stream().filter(run -> !contributed.contains(run) && !draft.sources().excluded().contains(run))
                     .forEach(manual::add);
             return new Stored(new Draft(name, notes, draft.hypothesis(), draft.revision(),
-                    new Sources(manual, draft.sources().batches(), draft.sources().excluded(), draft.sources().matching()),
+                    new Sources(manual, draft.sources().batches(), draft.sources().excluded(), draft.sources().matching(),
+                            draft.sources().excludeSkills(), draft.sources().excludeMcp()),
                     draft.plan(), draft.editor(), draft.analysis()), state.receipts());
         }
 
@@ -212,7 +222,7 @@ public class ComparisonBuilderService {
             throw new IllegalArgumentException("A selected run no longer exists");
         }
         return new Sources(proposed.manual(), batches, proposed.excluded(),
-                proposed.matching().stream().filter(known::contains).toList());
+                proposed.matching().stream().filter(known::contains).toList(), proposed.excludeSkills(), proposed.excludeMcp());
     }
 
     private void persist(String id, Stored state, boolean create) {
@@ -223,7 +233,12 @@ public class ComparisonBuilderService {
         } else {
             runs.updateExperimentDesign(id, draft.name(), draft.notes(), document);
         }
-        runs.replaceComparisonMembers(id, List.copyOf(draft.sources().selected()));
+        var selected = draft.sources().selected();
+        if (draft.sources().excludeSkills() || draft.sources().excludeMcp()) {
+            dataset().stream().filter(run -> excludedByParameters(draft.sources(), run.parameters()))
+                    .forEach(run -> selected.remove(run.id()));
+        }
+        runs.replaceComparisonMembers(id, List.copyOf(selected));
     }
 
     public Plan preview(ExperimentRequest request, List<String> taskTypes) {
@@ -278,8 +293,8 @@ public class ComparisonBuilderService {
             }
         }
         List<Configuration> entries = List.copyOf(configurations.values());
-        String version = RunInputFingerprint.text(json.writeValueAsString(List.of(request,
-                entries.stream().map(Configuration::id).toList(), new java.util.TreeMap<>(matrix.exclusions()))));
+        String version = RunInputFingerprint.text(json.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .writeValueAsString(List.of(request, entries.stream().map(Configuration::id).toList(), matrix.exclusions())));
         // Use the same display values and fixed/varying summary as the Launch batch preview.
         var context = ExperimentParameters.context(attempts.values().stream()
                 .map(attempt -> experiments.plannedContext(attempt, matrix.snapshots().get(attempt.agent()))).toList());
@@ -356,6 +371,12 @@ public class ComparisonBuilderService {
                 .anyMatch(configuration -> matchesSelection(configuration.parameters(), run.parameters()));
     }
 
+    private static boolean excludedByParameters(Sources sources, Map<String, Object> parameters) {
+        return sources.excludeSkills() && SkillLabels.storedId((String) parameters.get("skillId")) != null
+                || sources.excludeMcp() && (!Objects.toString(parameters.get("mcpFingerprint"), "").isBlank()
+                        || !Objects.toString(parameters.get("mcp"), "").isBlank());
+    }
+
     private static Evidence evidence(Plan plan, Recorded run) {
         boolean match = inPlan(plan, run);
         String label = plan == null ? "No plan" : match ? "In plan" : "Outside plan";
@@ -387,16 +408,23 @@ public class ComparisonBuilderService {
         var ledger = spend.ledger();
         var estimates = new LinkedHashMap<String, SpendEstimator.Estimate>();
         coverage.rows().forEach(row -> estimates.put(row.configuration().id(), ledger.forecast(row.configuration().parameters())));
-        return new Coverage(coverage.rows(), coverage.evidence(), estimates);
+        return new Coverage(coverage.rows(), coverage.evidence(), estimates, coverage.parameterExcluded());
     }
 
     private Coverage coverage(Draft draft, List<Recorded> records, Resolved resolved) {
         Set<String> selected = draft.sources().selected();
         Set<String> excluded = new LinkedHashSet<>(draft.sources().excluded());
+        Set<String> parameterExcluded = records.stream().filter(run -> excludedByParameters(draft.sources(), run.parameters()))
+                .map(Recorded::id).collect(Collectors.toCollection(LinkedHashSet::new));
+        excluded.addAll(parameterExcluded);
+        selected.removeAll(parameterExcluded);
         Plan plan = draft.plan();
-        List<Evidence> evidence = records.stream().filter(run -> selected.contains(run.id()) || excluded.contains(run.id()))
-                .map(run -> evidence(plan, run)).toList();
-        if (plan == null) return new Coverage(List.of(), evidence, Map.of());
+        Set<String> contributed = draft.sources().contributed();
+        List<Evidence> evidence = records.stream().filter(run -> contributed.contains(run.id()) || draft.sources().excluded().contains(run.id()))
+                .map(run -> parameterExcluded.contains(run.id())
+                        ? new Evidence(run.id(), "Excluded", run.status(), false, false, "Excluded by skill or MCP filter")
+                        : evidence(plan, run)).toList();
+        if (plan == null) return new Coverage(List.of(), evidence, Map.of(), parameterExcluded);
         Map<AgentId, String> blockers = new LinkedHashMap<>();
         Set<String> current = new LinkedHashSet<>();
         if (resolved != null) {
@@ -405,6 +433,7 @@ public class ComparisonBuilderService {
         int target = plan.request().repetitions();
         List<CoverageRow> rows = new ArrayList<>();
         for (Configuration configuration : plan.configurations()) {
+            if (excludedByParameters(draft.sources(), configuration.parameters())) continue;
             List<String> counted = new ArrayList<>();
             List<String> available = new ArrayList<>();
             List<String> pending = new ArrayList<>();
@@ -437,7 +466,7 @@ public class ComparisonBuilderService {
             rows.add(new CoverageRow(configuration, counted, available, pending, contextDifferences, remaining,
                     Math.max(0, remaining - available.size()), status, blocker));
         }
-        return new Coverage(rows, evidence, Map.of());
+        return new Coverage(rows, evidence, Map.of(), parameterExcluded);
     }
 
     private List<String> batchMembers(String id) {
@@ -456,7 +485,7 @@ public class ComparisonBuilderService {
         for (Recorded run : dataset()) {
             if (!members.contains(run.id())) continue;
             all.add(run.id());
-            if (excluded.contains(run.id())) continue;
+            if (excluded.contains(run.id()) || excludedByParameters(draft.sources(), run.parameters())) continue;
             boolean match = inPlan(draft.plan(), run);
             if (!match) outside++;
             if (match && draft.plan() != null && draft.plan().configurations().stream().noneMatch(configuration ->
@@ -480,7 +509,7 @@ public class ComparisonBuilderService {
         Set<String> candidates = draft.sources().selected();
         return rows.stream().filter(row -> candidates.contains(row.get("id"))).filter(row -> {
             Recorded run = recorded(row);
-            return run.available() && inPlan(draft.plan(), run);
+            return run.available() && !excludedByParameters(draft.sources(), run.parameters()) && inPlan(draft.plan(), run);
         }).toList();
     }
 
@@ -579,7 +608,8 @@ public class ComparisonBuilderService {
         review.rows().forEach(row -> manual.addAll(row.reuse()));
         var batches = new LinkedHashMap<>(draft.sources().batches());
         if (batchId != null) batches.put(batchId, batchMembers(batchId));
-        var sources = new Sources(List.copyOf(manual), batches, draft.sources().excluded(), draft.sources().matching());
+        var sources = new Sources(List.copyOf(manual), batches, draft.sources().excluded(), draft.sources().matching(),
+                draft.sources().excludeSkills(), draft.sources().excludeMcp());
         var receipts = new LinkedHashMap<>(state.receipts());
         var quantities = new LinkedHashMap<String, Integer>();
         review.rows().stream().filter(row -> row.queued() > 0)

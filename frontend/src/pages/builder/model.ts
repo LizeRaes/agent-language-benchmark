@@ -5,7 +5,8 @@ import type { Matrix } from "../../components/BatchParameters";
 import type { WorkEstimate } from "../../components/EstimateSummary";
 import type { AnalysisSettings } from "../../comparison/overview";
 
-export type Sources = { manual: string[]; batches: Record<string, string[]>; excluded: string[]; matching?: string[] };
+export type Sources = { manual: string[]; batches: Record<string, string[]>; excluded: string[]; matching?: string[];
+  excludeSkills?: boolean; excludeMcp?: boolean };
 export type Configuration = { id: string; labels: Record<string, string>; parameters: Record<string, unknown> };
 export type Plan = {
   request: Matrix; taskTypes: string[]; version: string; configurations: Configuration[]; unsupported: Record<string, number>; context?: ContextSummary;
@@ -19,7 +20,7 @@ export type CoverageRow = {
   configuration: Configuration; selected: string[]; available: string[]; pending: string[]; contextDifferences: string[];
   remaining: number; toLaunch: number; status: "Complete" | "Pending" | "Partial" | "Missing"; blocker: string;
 };
-export type Coverage = { rows: CoverageRow[]; evidence: Evidence[]; estimates?: Record<string, WorkEstimate> };
+export type Coverage = { rows: CoverageRow[]; evidence: Evidence[]; estimates?: Record<string, WorkEstimate>; parameterExcluded?: string[] };
 export type BatchPreview = { all: string[]; matching: string[]; outside: number; unknown: number; pending: number; ineligible: number };
 export type ReviewOptions = { configurationIds: string[] | null; reuse: boolean; chosen: string[] | null; extra: number | null };
 export type Review = {
@@ -37,9 +38,10 @@ export const emptyDraft: Draft = {
 };
 export const activeStatuses = new Set(["queued", "preparing", "agent_running", "evaluating", "paused", "running"]);
 
-export function selectedIds(sources: Sources) {
+export function selectedIds(sources: Sources, parameterExcluded?: Set<string>) {
   const ids = new Set([...sources.manual, ...Object.values(sources.batches).flat(), ...(sources.matching ?? [])]);
   sources.excluded.forEach((id) => ids.delete(id));
+  parameterExcluded?.forEach((id) => ids.delete(id));
   return ids;
 }
 
