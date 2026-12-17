@@ -2,9 +2,13 @@ package io.github.lizeraes.alb.catalog;
 
 import io.github.lizeraes.alb.config.AlbProperties;
 import io.github.lizeraes.alb.domain.LanguageId;
+import io.github.lizeraes.alb.security.SecretRedactor;
+import tools.jackson.core.type.TypeReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -28,9 +32,22 @@ public class SkillCatalog {
     private static final Pattern FRONTMATTER = Pattern.compile("(?s)\\A---\\R(.*?)\\R---\\R?(.*)\\z");
 
     private final Path skillsDir;
+    private final Path imported;
+    private final Path localSkills;
+    private final Path displayNames;
+    private final JsonMapper json;
 
     public SkillCatalog(AlbProperties properties) {
+        this(properties, JsonMapper.builder().build());
+    }
+
+    @Autowired
+    public SkillCatalog(AlbProperties properties, JsonMapper json) {
         this.skillsDir = properties.getSkillsDir();
+        this.imported = GitSkillImport.directory(properties);
+        this.localSkills = properties.getPrivateDir().resolve("skills");
+        this.displayNames = properties.getPrivateDir().resolve("skill-display-names.json");
+        this.json = json;
     }
 
     public Path skillsDir() {
@@ -46,20 +63,40 @@ public class SkillCatalog {
     }
 
     public List<LanguageSkill> forLanguage(LanguageId language) {
-        Path dir = skillsDir.resolve(language.id());
         List<LanguageSkill> skills = new ArrayList<>();
-        if (!Files.isDirectory(dir)) {
-            return skills;
+        readFolder(language, skillsDir.resolve(language.id()), skills);
+        Path snapshots = imported.resolve(language.id());
+        if (Files.isDirectory(snapshots)) {
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(snapshots, "git-*")) {
+                for (Path path : stream) {
+                    try {
+                        String id = path.getFileName().toString();
+                        var metadata = json.readValue(path.resolve("source.json").toFile(), GitSkillImport.Source.class);
+                        var skill = fromMarkdown(language, id, path.resolve("bundle/SKILL.md"), true);
+                        skills.add(new LanguageSkill(language, id, skill.name(), skill.description(), skill.source(), true, metadata));
+                    } catch (IOException | RuntimeException unreadable) {
+                        log.warn("Ignoring an unreadable Git skill snapshot");
+                    }
+                }
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed to read imported skills", e);
+            }
         }
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+        readFolder(language, localSkills.resolve(language.id()), skills);
+        Map<String, LanguageSkill> unique = new LinkedHashMap<>();
+        skills.forEach(skill -> unique.putIfAbsent(skill.id(), skill));
+        return unique.values().stream().sorted(Comparator.comparing(LanguageSkill::id)).toList();
+    }
+
+    private void readFolder(LanguageId language, Path folder, List<LanguageSkill> items) {
+        if (!Files.isDirectory(folder)) return;
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(folder)) {
             for (Path path : stream) {
-                parse(language, path).ifPresent(skills::add);
+                parse(language, path).ifPresent(items::add);
             }
         } catch (IOException e) {
-            throw new IllegalStateException("Failed to read skills from " + dir, e);
+            throw new IllegalStateException("Failed to read skills from " + folder, e);
         }
-        skills.sort(Comparator.comparing(LanguageSkill::id));
-        return skills;
     }
 
     public Optional<LanguageSkill> find(LanguageId language, String id) {
@@ -77,6 +114,66 @@ public class SkillCatalog {
     }
 
     public Map<String, Object> snapshot() {
+        return snapshot(false);
+    }
+
+    public Map<String, Object> describe(LanguageSkill skill, boolean setup) {
+        return describe(skill, setup, names());
+    }
+
+    private Map<String, Object> describe(LanguageSkill skill, boolean setup, Map<String, String> labels) {
+        var row = skill.toMap();
+        row.put("name", labels.getOrDefault(nameKey(skill), skill.name()));
+        if (setup && skill.git() != null) {
+            row.put("repository", skill.git().repository());
+            row.put("ref", skill.git().ref());
+        }
+        return row;
+    }
+
+    public String displayName(LanguageSkill skill) {
+        return names().getOrDefault(nameKey(skill), skill.name());
+    }
+
+    public synchronized void rename(LanguageSkill skill, String name) {
+        String label = name == null ? "" : name.strip();
+        if (label.length() > 120 || label.contains("\n") || label.contains("\r") || !label.equals(SecretRedactor.redact(label))) {
+            throw new IllegalArgumentException("Enter a display name of up to 120 characters without secrets.");
+        }
+        var labels = new LinkedHashMap<>(names());
+        if (label.isBlank()) labels.remove(nameKey(skill));
+        else labels.put(nameKey(skill), label);
+        Path temp = null;
+        try {
+            Files.createDirectories(displayNames.getParent());
+            temp = Files.createTempFile(displayNames.getParent(), "skill-names-", ".json");
+            json.writeValue(temp.toFile(), labels);
+            Files.move(temp, displayNames, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not save the skill display name", failure);
+        } finally {
+            if (temp != null) {
+                try { Files.deleteIfExists(temp); } catch (IOException ignored) { }
+            }
+        }
+    }
+
+    private Map<String, String> names() {
+        if (!Files.isRegularFile(displayNames)) return Map.of();
+        try {
+            return json.readValue(Files.readString(displayNames), new TypeReference<>() {});
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not read the skill display names", failure);
+        }
+    }
+
+    private static String nameKey(LanguageSkill skill) {
+        return skill.language().id() + "/" + (skill.git() == null ? skill.id() : skill.git().sourceId());
+    }
+
+    public Map<String, Object> snapshot(boolean setup) {
+        var labels = names();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("directory", skillsDir.toAbsolutePath().toString());
         List<Map<String, Object>> languages = new ArrayList<>();
@@ -85,7 +182,10 @@ public class SkillCatalog {
             row.put("id", language.id());
             row.put("label", language.displayName());
             row.put("folder", skillsDir.resolve(language.id()).toString());
-            row.put("skills", forLanguage(language).stream().map(LanguageSkill::toMap).toList());
+            row.put("localFolder", localSkills.resolve(language.id()).toAbsolutePath().normalize().toString());
+            row.put("skills", forLanguage(language).stream()
+                    .filter(skill -> skill.git() == null || !Files.exists(skill.source().getParent().resolve(GitSkillImport.REMOVED)))
+                    .map(skill -> describe(skill, setup, labels)).toList());
             languages.add(row);
         }
         body.put("languages", languages);

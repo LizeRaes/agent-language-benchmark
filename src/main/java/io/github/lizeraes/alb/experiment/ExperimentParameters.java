@@ -25,7 +25,7 @@ public final class ExperimentParameters {
             planned("reasoningEffort", "Reasoning effort", "Coding agent"),
             planned("sandbox", "Sandbox permissions", "Coding agent"),
             planned("search", "Search availability", "Coding agent"),
-            planned("mcp", "MCP servers", "Skills, tools and instructions"),
+            supported("mcp", "MCP servers", "Skills, tools and instructions", "A local Streamable HTTP MCP server for Codex CLI.", "string", "language MCP servers", "Without MCP"),
             planned("tools", "Additional tools", "Skills, tools and instructions"),
             planned("instructions", "Custom instructions", "Skills, tools and instructions"),
             planned("runtime", "Runtime and version", "Platform"),

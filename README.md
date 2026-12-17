@@ -25,7 +25,7 @@ A repo-root `.env` file is also read (`cp .env.example .env`). Values in that fi
 ./scripts/start.sh
 ```
 
-Open [http://localhost:8080](http://localhost:8080).
+Open [http://localhost:8085](http://localhost:8085).
 
 ### 3. Live-test agents
 
@@ -35,7 +35,7 @@ Open **Agents**. For each agent you want to use, click **Live test**. Ignore a G
 
 ### 4. Launch a batch
 
-Open **Launch batch**. Pick tasks, languages, and agents, then launch.
+Open **Launch batch**. Pick tasks, languages, agents, and other settings, then review the fixed and varying parameters and launch the new runs.
 
 ![Launch batch with agents, run counts, and Launch 18 runs](docs/walkthrough/launchbatch.png)
 
@@ -94,7 +94,9 @@ Unavailable metrics are stored as `null` with an explanation. Provider-reported,
 | Python | Implemented | `python3 -m unittest` |
 | TypeScript | Implemented | Node.js test runner with type stripping |
 
-Drop a Markdown file or a folder with `SKILL.md` under `skills/<language>/` and refresh **Launch batch** to discover it. The app records the selected skill's content fingerprint automatically. See [Language skills](skills/README.md) for the formats and proposed Git import workflow.
+Open **Skills / MCP / Tools**, choose a language, and enter an HTTPS repository URL under **Import from Git**. You can also put `SKILL.md` in `skills/<language>/<skill-id>/` or in the local folder shown on that page. Git imports record the full commit and every selected skill records a content fingerprint. See [Language skills](skills/README.md) for import and refresh options.
+
+For a trusted local MCP server JAR, use the [MCP setup instructions](mcp/README.md). **Skills / MCP / Tools** also shows the active folders and connection steps. The application stores the selected managed JAR's SHA-256 with the run.
 
 Integrations are **implemented** at the adapter and task-runner level. A given machine still needs the CLI installed and authenticated before that agent can produce a real attempt. Enhanced agent tooling options are **planned**.
 
@@ -113,7 +115,7 @@ Frontend hot-reload during UI work:
 ./scripts/dev.sh
 ```
 
-Backend API: `http://localhost:8080` · Vite: `http://localhost:5173`.
+Backend API: `http://localhost:8085` · Vite: `http://localhost:5173`.
 
 ## Configuration
 
@@ -190,7 +192,7 @@ See [Architecture](docs/ARCHITECTURE.md) for the current system and the planned 
 
 ## Reuse and share run history
 
-The app upgrades older SQLite databases on startup. In **Launch batch**, use **Historical runs** to include finished runs alongside new attempts. **Use only finished runs** creates an experiment without calling an agent. The original batch, metrics and available artifacts remain linked to the reused run. Historical settings that were never recorded appear as unknown.
+The app upgrades older SQLite databases on startup. In **Design experiment**, create or edit an experiment, then select existing runs and batches or define a matrix under **Parameter coverage**. **Use only finished runs** starts checked. Saving an experiment never queues work. In the coverage view, **Run missing** queues the shortfall across combinations, and **Run more** queues the specified number for one combination. Older runs with incomplete settings appear as unverified. Their original batch, metrics and available artifacts stay linked.
 
 Stop the dashboard before preparing or checking a dataset. From the repository directory, build and check a shareable copy with:
 

@@ -1,5 +1,6 @@
 package io.github.lizeraes.alb.agent;
 
+import io.github.lizeraes.alb.catalog.McpServers;
 import io.github.lizeraes.alb.domain.LanguageId;
 import io.github.lizeraes.alb.domain.ToolingProfile;
 
@@ -20,7 +21,8 @@ public record AgentExecutionRequest(
         ToolingProfile toolingProfile,
         Duration timeout,
         Consumer<String> eventSink,
-        Map<String, String> settings
+        Map<String, String> settings,
+        McpServers.Binding mcp
 ) {
     public AgentExecutionRequest {
         settings = settings == null ? Map.of() : Map.copyOf(settings);

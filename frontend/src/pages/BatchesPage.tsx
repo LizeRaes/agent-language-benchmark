@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import BatchOriginTag from "../components/BatchOriginTag";
 import ExperimentContext from "../components/ExperimentContext";
 import { batchTitle, comparisonTitle, formatUsd, getJson, postJson, runLabel, statusLabel, type ExperimentRow } from "../api";
 
@@ -121,11 +122,20 @@ export default function BatchesPage() {
       </p>
       {error && <div className="notice">{error}</div>}
       {detail && <section className="card">
-        <h2>{batchTitle(detail)}</h2>
+        <div className="batch-heading">
+          <h2>{batchTitle(detail)}</h2>
+          <BatchOriginTag origin={detail.launch_origin} />
+        </div>
         <p>{detail.planned_attempts} new attempts · {detail.reusedRuns?.length || 0} reused runs</p>
         {detail.researchQuestion && <p><strong>Research question</strong> {detail.researchQuestion}</p>}
         {detail.hypothesis && <p><strong>Hypothesis</strong> {detail.hypothesis}</p>}
         {detail.context && <ExperimentContext context={detail.context} provenance={detail.provenanceVariation} />}
+        {!!detail.runs?.length && <details>
+          <summary>Runs launched in this batch ({detail.runs.length})</summary>
+          <ul>{detail.runs.map((run) => (
+            <li key={run.id}><Link to={"/runs/" + run.id}>{runLabel(run)}</Link> · {run.taskTitle || run.task_id} · {statusLabel(run.status)}</li>
+          ))}</ul>
+        </details>}
         {!!detail.reusedRuns?.length && <details>
           <summary>Reused runs</summary>
           <ul>{detail.reusedRuns.map((run) => (
@@ -219,6 +229,7 @@ export default function BatchesPage() {
                 {ids.length > 0 ? <span className="select-count">{ids.length}</span> : null}
               </th>
               <th>Batch</th>
+              <th>Origin</th>
               <th>Status</th>
               <th>Runs</th>
               <th>Passed</th>
@@ -234,6 +245,7 @@ export default function BatchesPage() {
                   <Link to={"/batches?batchId=" + batch.id}>{batchTitle(batch)}</Link>
                   <div className="split">{formatDate(batch.created_at)} · <Link to={"/live?batchId=" + batch.id}>live monitor</Link> · <Link to={`/performance?batchId=${batch.id}`}>performance</Link></div>
                 </td>
+                <td><BatchOriginTag origin={batch.launch_origin} /></td>
                 <td>
                   <span className={`badge ${badge(batch.status)}`}>{batchStatus(batch.status)}</span>
                 </td>

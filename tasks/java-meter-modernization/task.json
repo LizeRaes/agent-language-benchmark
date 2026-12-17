@@ -1,0 +1,21 @@
+{
+  "id": "java-meter-modernization",
+  "family": "java-meter-modernization",
+  "version": "1.0.0",
+  "category": "feature_extension",
+  "title": "Modernize a Java 8 meter report to JDK 21",
+  "summary": "Migrate a working Maven report to JDK 21 records, a sealed result, and safe file handling while preserving behavior.",
+  "evaluatorVersion": "1",
+  "promptFile": "prompt.md",
+  "specFile": "spec.md",
+  "languages": {
+    "java": {
+      "buildCommand": "mvn -q -DskipTests compile",
+      "testCommand": "mvn -q test",
+      "sourceRoots": ["src/main"],
+      "hiddenTests": [
+        {"from": "hidden/ModernizationHiddenTest.java", "to": "src/test/java/io/alb/meter/ModernizationHiddenTest.java"}
+      ]
+    }
+  }
+}

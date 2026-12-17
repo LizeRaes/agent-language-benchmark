@@ -16,6 +16,7 @@ public final class CancellationToken {
     private final AtomicBoolean paused = new AtomicBoolean(false);
     private final AtomicLong pausedNanos = new AtomicLong();
     private volatile Instant pauseStarted;
+    private volatile RunBudget budget;
     private volatile Process process;
 
     public CancellationToken() {
@@ -32,6 +33,10 @@ public final class CancellationToken {
 
     public void timeout() {
         timedOut.set(true);
+    }
+
+    public void limitDuration(Duration duration) {
+        budget = new RunBudget(Instant.now().plus(duration), pausedDuration());
     }
 
     public void pause() {
@@ -55,7 +60,10 @@ public final class CancellationToken {
     }
 
     public boolean isTimedOut() {
-        return timedOut.get() || (parent != null && parent.isTimedOut());
+        RunBudget limit = budget;
+        return timedOut.get() || (limit != null
+                && !Instant.now().minus(pausedDuration().minus(limit.pausedAtStart())).isBefore(limit.deadline()))
+                || (parent != null && parent.isTimedOut());
     }
 
     public boolean isPaused() {
@@ -91,6 +99,8 @@ public final class CancellationToken {
             throw new RunCancelledException("Run cancelled");
         }
     }
+
+    private record RunBudget(Instant deadline, Duration pausedAtStart) {}
 
     static void stopProcessTree(Process process) {
         signalTree(process, true);

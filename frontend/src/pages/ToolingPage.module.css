@@ -1,0 +1,30 @@
+.page { max-width: 1000px; display: grid; gap: 16px; }
+.page h1, .card h2, .card h3, .card p { margin: 0; }
+.tabs, .actions, .heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.tabs button[aria-pressed="true"] { border-color: var(--accent); }
+.heading { justify-content: space-between; }
+.card, .server {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.card > button, .server > button, .toolList > button, .importForm > button { justify-self: start; }
+.server { background: var(--bg); }
+.server legend { padding: 0 6px; overflow-wrap: anywhere; }
+.settings { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.toolList, .importForm { display: grid; gap: 10px; }
+.tool { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 8px; }
+.card input, .card textarea, .card select { min-width: 0; width: 100%; }
+.status { overflow-wrap: anywhere; }
+.importForm { border-top: 1px solid var(--line); padding-top: 12px; }
+@media (max-width: 650px) {
+  .fields, .tool { grid-template-columns: minmax(0, 1fr); }
+  .tool > button { justify-self: start; }
+}
+

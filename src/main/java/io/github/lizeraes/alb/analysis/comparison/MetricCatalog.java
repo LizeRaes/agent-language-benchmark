@@ -20,6 +20,7 @@ public final class MetricCatalog {
     public static final String TOKENS_CACHE_CREATE = "tokens.cache_creation";
     public static final String TOKENS_CACHE_READ = "tokens.cache_read";
     public static final String TOKENS_REASONING = "tokens.reasoning";
+    public static final String SKILL_ACCESSES = "skill.observed_accesses";
     public static final String TIME_MS = "agent.wall_clock_ms";
     public static final String COST = "cost.provider_reported_usd";
     public static final String LIST_PRICE_CENTS = "cost.list_price_cents";
@@ -68,6 +69,7 @@ public final class MetricCatalog {
         add(MetricSpec.of(TOKENS_CACHE_CREATE, "Cache-write tokens", "efficiency", false, false, true, "tokens.cache_creation"));
         add(MetricSpec.of(TOKENS_CACHE_READ, "Cache-read tokens (raw)", "efficiency", false, false, true, "tokens.cache_read", "tokens.cached"));
         add(MetricSpec.of(TOKENS_REASONING, "Reasoning tokens", "efficiency", false, false, true, "tokens.reasoning"));
+        add(MetricSpec.of(SKILL_ACCESSES, "Observed skill actions", "efficiency", true, false, true, SKILL_ACCESSES));
         add(MetricSpec.of(TIME_MS, "Development time", "efficiency", false, false, true, "agent.wall_clock_ms"));
         add(MetricSpec.of(COST, "Reported development cost", "efficiency", false, false, true, "cost.provider_reported_usd"));
         add(MetricSpec.of(LIST_PRICE_CENTS, "List-price cost", "efficiency", false, false, true, "cost.list_price_cents"));
@@ -131,6 +133,7 @@ public final class MetricCatalog {
                 require(TOKENS_CACHE_READ),
                 require(TOKENS_REASONING),
                 require(TIME_MS),
+                require(SKILL_ACCESSES),
                 require(LIST_PRICE_CENTS),
                 require(COST_API_EQUIVALENT),
                 require(COST),

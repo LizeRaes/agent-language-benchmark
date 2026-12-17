@@ -4,6 +4,7 @@ import io.github.lizeraes.alb.agent.ModelSnapshot;
 import io.github.lizeraes.alb.analysis.ModelPriceBook;
 import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.persistence.RunRepository;
+import io.github.lizeraes.alb.experiment.ComparisonBuilderService;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -18,11 +19,13 @@ import java.util.Map;
 public class ComparisonAnalysisService {
 
     private final RunRepository repository;
+    private final ComparisonBuilderService builder;
     private final ComparisonEngine engine = new ComparisonEngine();
     private final DecisionSupport decisions = new DecisionSupport(engine);
 
-    public ComparisonAnalysisService(RunRepository repository) {
+    public ComparisonAnalysisService(RunRepository repository, ComparisonBuilderService builder) {
         this.repository = repository;
+        this.builder = builder;
     }
 
     public ComparisonReport analyze(String comparisonId, ComparisonQuery query) {
@@ -30,7 +33,8 @@ public class ComparisonAnalysisService {
         if (query == null) {
             query = new ComparisonQuery();
         }
-        List<Map<String, Object>> rows = repository.listRuns(null, null, null, null, null, null, true, comparisonId);
+        List<Map<String, Object>> rows = builder.primaryEvidence(comparisonId,
+                repository.listRuns(null, null, null, null, null, null, true, comparisonId));
         backfillSnapshots(rows);
         Map<String, Map<String, Double>> metrics = indexMetrics(repository.allMetrics());
         List<RunObservation> observations = new ArrayList<>();

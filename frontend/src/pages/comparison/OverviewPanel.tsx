@@ -24,6 +24,7 @@ const HEAT_METRICS = [
   "cost.list_price_cents",
   "code.lines_changed",
   "tokens.total",
+  "skill.observed_accesses",
   "success_rate"
 ];
 
@@ -33,6 +34,7 @@ const TABLE_METRICS = [
   "cost.list_price_cents",
   "code.lines_changed",
   "tokens.total",
+  "skill.observed_accesses",
   "cost.provider_reported_usd",
   "cost_per_success",
   "runtime.harness_wall_ms",

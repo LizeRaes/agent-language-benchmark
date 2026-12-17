@@ -9,6 +9,7 @@ import io.github.lizeraes.alb.analysis.CostEstimator;
 import io.github.lizeraes.alb.analysis.ModelPriceBook;
 import io.github.lizeraes.alb.artifact.ArtifactStore;
 import io.github.lizeraes.alb.catalog.LanguageSkill;
+import io.github.lizeraes.alb.catalog.McpServers;
 import io.github.lizeraes.alb.catalog.SkillCatalog;
 import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
@@ -52,6 +53,7 @@ public class RunOrchestrator {
 
     private final TaskCatalog catalog;
     private final SkillCatalog skills;
+    private final McpServers mcp;
     private final AgentRegistry agents;
     private final WorkspaceService workspaces;
     private final ArtifactStore artifacts;
@@ -69,6 +71,7 @@ public class RunOrchestrator {
     public RunOrchestrator(
             TaskCatalog catalog,
             SkillCatalog skills,
+            McpServers mcp,
             AgentRegistry agents,
             WorkspaceService workspaces,
             ArtifactStore artifacts,
@@ -85,6 +88,7 @@ public class RunOrchestrator {
     ) {
         this.catalog = catalog;
         this.skills = skills;
+        this.mcp = mcp;
         this.agents = agents;
         this.workspaces = workspaces;
         this.artifacts = artifacts;
@@ -137,8 +141,16 @@ public class RunOrchestrator {
         var skill = skillFor(attempt);
         if (skill != null) {
             config.put("skillFingerprint", RunInputFingerprint.of(skill.source()));
+            config.put("skillInvocationName", skill.invocationName());
+            config.putAll(skill.provenance());
         }
         config.put("skillName", attempt.skillName());
+        if (attempt.mcp() != null) {
+            config.put("mcp", attempt.mcp().name());
+            config.put("mcpDisplayName", mcp.displayName(attempt.language(), attempt.mcp().name()));
+            config.put("mcpBinding", attempt.mcp());
+            config.put("mcpFingerprint", RunInputFingerprint.text(jsonMapper.writeValueAsString(attempt.mcp())));
+        }
         config.put("agent", attempt.agent().id());
         var requestedModel = attempt.model().isBlank() ? settings.getOrDefault("model", "") : attempt.model();
         config.put("model", requestedModel);
@@ -184,15 +196,9 @@ public class RunOrchestrator {
     }
 
     public void skip(String runId, String reason) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("status", RunStatus.SKIPPED.id());
-        fields.put("finished_at", Instant.now().toString());
-        fields.put("failure_kind", "skipped");
-        fields.put("failure_category", "never_started");
-        fields.put("error", reason);
-        fields.put("success", null);
-        update(runId, fields);
-        live.finish(runId, RunStatus.SKIPPED.id(), reason);
+        if (repository.skipPendingRun(runId, reason)) {
+            live.finish(runId, RunStatus.SKIPPED.id(), reason);
+        }
     }
 
     public void execute(String runId, CancellationToken cancellation, Duration timeout) {
@@ -218,13 +224,20 @@ public class RunOrchestrator {
                 return;
             }
             if (cancellation.isCancelled()) {
-                skip(runId, "Batch stopped before this run started");
                 return;
             }
+            if (!repository.prepareQueuedRun(runId)) {
+                return;
+            }
+            cancellation.limitDuration(timeout);
             live.start(runId, RunStatus.PREPARING.id());
             live.setStatus(runId, RunStatus.PREPARING.id(), "Setting up a fresh workspace");
-            update(runId, Map.of("status", RunStatus.PREPARING.id()));
+            var binding = config.path("mcpBinding").isObject()
+                    ? jsonMapper.treeToValue(config.path("mcpBinding"), McpServers.Binding.class) : null;
+            if (binding != null) mcp.verifyForRun(binding);
             var skill = skillFor(attempt);
+            SkillUsage skillUsage = skill != null && attempt.agent() == io.github.lizeraes.alb.domain.AgentId.CODEX
+                    ? new SkillUsage(jsonMapper, skill.workspaceDirectory()) : null;
             RunInputFingerprint.verify(config.path("taskFingerprint").asString(""), task.directory());
             if (skill != null) {
                 RunInputFingerprint.verify(config.path("skillFingerprint").asString(""), skill.source());
@@ -239,13 +252,10 @@ public class RunOrchestrator {
 
 
             if (cancellation.isTimedOut()) {
-                skip(runId, "Batch time budget expired before this run started");
+                finish(runId, RunStatus.TIMED_OUT, "timeout", "Run reached its time limit", false, null, metrics, null);
                 return;
             }
-            if (cancellation.isCancelled()) {
-                skip(runId, "Batch stopped before this run started");
-                return;
-            }
+            cancellation.throwIfCancelled();
             AgentAdapter adapter = agents.require(attempt.agent());
             var agentStatus = adapter.probe();
             Map<String, Object> actualEnvironment = new LinkedHashMap<>(environment.capture());
@@ -277,6 +287,7 @@ public class RunOrchestrator {
             });
             AgentExecutionResult agentResult;
             try {
+                cancellation.throwIfCancelled();
                 Map<String, String> settings = new LinkedHashMap<>();
                 JsonNode snapshot = config.get("agentSettings");
                 if (snapshot != null && snapshot.isObject()) {
@@ -309,11 +320,15 @@ public class RunOrchestrator {
                         line -> {
                             repository.insertEvent(runId, seq.incrementAndGet(), "cli", SecretRedactor.redact(line));
                             live.onEvent(runId, line);
+                            if (skillUsage != null) skillUsage.observe(line);
                         },
-                        settings
+                        settings,
+                        mcp.codexBinding(binding)
                 ), cancellation);
             } finally {
                 sampler.interrupt();
+                live.markAgentFinished(runId);
+                if (skillUsage != null) metrics.addAll(skillUsage.metrics());
             }
             live.sampleWorkspace(runId, agentWorkspace, diffs);
             if (agentResult.resolvedModel() != null && !agentResult.resolvedModel().isBlank()) {
@@ -332,8 +347,8 @@ public class RunOrchestrator {
                 finish(runId, RunStatus.CANCELLED, "cancelled", "Run cancelled", false, null, metrics, null);
                 return;
             }
-            if (agentResult.command().timedOut()) {
-                finish(runId, RunStatus.TIMED_OUT, "timeout", "Agent exceeded the time budget", false, null, metrics, agentResult);
+            if (agentResult.command().timedOut() || cancellation.isTimedOut()) {
+                finish(runId, RunStatus.TIMED_OUT, "timeout", "Run reached its time limit", false, null, metrics, agentResult);
                 return;
             }
 
@@ -375,7 +390,7 @@ public class RunOrchestrator {
             metrics.add(MetricValue.of("build.success", evaluation.buildSuccess() ? 1 : 0, "bool", MetricSource.MEASURED));
 
             PerformanceSettings perf = performanceSettings(String.valueOf(run.get("experiment_id")));
-            if (perf.enabled()) {
+            if (perf.enabled() && !cancellation.isStopped()) {
                 try {
                     long seed = Math.abs((long) attempt.taskId().hashCode() * 31 + attempt.attemptNumber());
                     metrics.addAll(performanceMeasure.measurePrepared(
@@ -398,6 +413,14 @@ public class RunOrchestrator {
             costEstimator.estimate(metrics, hasProviderCost, !hasProviderCost)
                     .ifPresent(metrics::add);
 
+            if (cancellation.isCancelled()) {
+                finish(runId, RunStatus.CANCELLED, "cancelled", "Run cancelled", false, evaluation, metrics, agentResult);
+                return;
+            }
+            if (cancellation.isTimedOut()) {
+                finish(runId, RunStatus.TIMED_OUT, "timeout", "Run reached its time limit", false, evaluation, metrics, agentResult);
+                return;
+            }
             if (evaluation.infrastructureFailure()) {
                 finish(runId, RunStatus.INFRASTRUCTURE_ERROR, "infrastructure", evaluation.error(), false, evaluation, metrics, agentResult);
                 return;
@@ -488,6 +511,7 @@ public class RunOrchestrator {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("status", status.id());
         fields.put("finished_at", Instant.now().toString());
+        fields.put("cancelled", status == RunStatus.CANCELLED ? 1 : 0);
         if (status == RunStatus.INVALID) {
             fields.put("failure_kind", "invalid");
             fields.put("failure_category", failureCategory == null ? "invalid" : failureCategory);
@@ -510,7 +534,6 @@ public class RunOrchestrator {
         if (agentResult != null) {
             fields.put("agent_exit_code", agentResult.command().exitCode());
             fields.put("agent_timed_out", agentResult.command().timedOut() ? 1 : 0);
-            fields.put("cancelled", agentResult.command().cancelled() ? 1 : 0);
         }
         attachListPrice(runId, metrics, agentResult);
         update(runId, fields);
@@ -544,6 +567,10 @@ public class RunOrchestrator {
         repository.upsertArtifact(runId, kind, artifacts.reference(stored.path()), stored.mediaType(), stored.bytes(), stored.sha256());
     }
 
+    String promptFingerprint(TaskDefinition task, PlannedAttempt attempt, PerformanceSettings performance) {
+        return RunInputFingerprint.text(SecretRedactor.redact(composePrompt(task, attempt, performance)));
+    }
+
     private String composePrompt(TaskDefinition task, PlannedAttempt attempt, PerformanceSettings performance) {
         String base = """
                 You are solving a coding-agent benchmark task.
@@ -572,13 +599,24 @@ public class RunOrchestrator {
                 task.specification() == null ? "" : task.specification(),
                 attempt.language().displayName()
         );
-        if (!SkillLabels.isWithout(attempt.skillId())) {
+        var skill = skillFor(attempt);
+        if (skill != null) {
+            String name = skill.invocationName();
+            String reference = attempt.agent() == io.github.lizeraes.alb.domain.AgentId.CODEX ? "$" + name : skill.name();
             base += """
 
                     Language skill:
-                    - Follow the installed skill "%s" at `.agents/skills/%s/SKILL.md` (also under `.claude/skills/` and `.cursor/skills/`).
-                    - Stay inside the public API and tests of this task; the skill is extra guidance, not a new assignment.
-                    """.formatted(attempt.skillName() == null ? attempt.skillId() : attempt.skillName(), attempt.skillId());
+                    - Use %s for this task. Before changing code, consult the installed instructions at `.agents/skills/%s/SKILL.md` and any relevant references.
+                    - Apply the skill within the task's public API and acceptance requirements.
+                    """.formatted(reference, skill.workspaceDirectory());
+        }
+        if (attempt.mcp() != null) {
+            base += """
+
+                    MCP guidance:
+                    - Before implementing, consult the configured MCP server "%s" for the applicable skill, rules, or guidance.
+                    - Apply relevant guidance while meeting the task specification.
+                    """.formatted(attempt.mcp().codexId());
         }
         if (!attempt.agentOptimized()) {
             return base;

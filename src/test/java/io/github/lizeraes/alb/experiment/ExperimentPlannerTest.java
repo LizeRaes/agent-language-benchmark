@@ -23,7 +23,7 @@ class ExperimentPlannerTest {
     Path temp;
 
     @Test
-    void fullPrototypeMatrixIsThirtySix() {
+    void fullMatrixUsesEachTasksSupportedLanguages() {
         ExperimentPlanner planner = planner(new AlbProperties());
         TaskCatalog catalog = new TaskCatalog(properties(), JsonMapper.builder().build());
         List<PlannedAttempt> attempts = planner.plan(request(
@@ -35,7 +35,7 @@ class ExperimentPlannerTest {
                 null,
                 Map.of()
         ));
-        assertEquals(catalog.all().size() * 3 * 4, attempts.size());
+        assertEquals(catalog.all().stream().mapToInt(task -> task.languages().size()).sum() * 4, attempts.size());
     }
 
     @Test

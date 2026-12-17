@@ -23,10 +23,15 @@ public class RunRepository {
     }
 
     public void insertExperiment(String id, String name, String summary, String description, String requestJson, int planned, int concurrency, int batchNumber) {
+        insertExperiment(id, name, summary, description, requestJson, planned, concurrency, batchNumber, "user_launched");
+    }
+
+    public void insertExperiment(String id, String name, String summary, String description, String requestJson,
+                                 int planned, int concurrency, int batchNumber, String launchOrigin) {
         Instant now = Instant.now();
         jdbc.sql("""
-                        INSERT INTO experiments(id, created_at, updated_at, status, name, summary, description, request_json, planned_attempts, concurrency, batch_number)
-                        VALUES (:id, :created, :updated, 'queued', :name, :summary, :description, :request, :planned, :concurrency, :batch_number)
+                        INSERT INTO experiments(id, created_at, updated_at, status, name, summary, description, request_json, planned_attempts, concurrency, batch_number, launch_origin)
+                        VALUES (:id, :created, :updated, 'queued', :name, :summary, :description, :request, :planned, :concurrency, :batch_number, :launch_origin)
                         """)
                 .param("id", id)
                 .param("created", now.toString())
@@ -38,17 +43,27 @@ public class RunRepository {
                 .param("planned", planned)
                 .param("concurrency", concurrency)
                 .param("batch_number", batchNumber)
+                .param("launch_origin", launchOrigin)
                 .update();
     }
 
     public void updateExperimentStatus(String id, String status, String error) {
+        updateExperimentStatus(id, status, error, false);
+    }
+
+    public void finishExperimentIfNotCancelled(String id, String status, String error) {
+        updateExperimentStatus(id, status, error, true);
+    }
+
+    private void updateExperimentStatus(String id, String status, String error, boolean preserveCancellation) {
         jdbc.sql("""
                         UPDATE experiments SET status = :status, updated_at = :updated, error = :error,
                             started_at = COALESCE(started_at, :updated),
                             finished_at = CASE WHEN :status IN ('succeeded','failed','cancelled','timed_out') THEN :updated ELSE finished_at END
-                        WHERE id = :id
+                        WHERE id = :id AND (:preserve_cancellation = 0 OR status <> 'cancelled')
                         """)
                 .param("id", id)
+                .param("preserve_cancellation", preserveCancellation ? 1 : 0)
                 .param("status", status)
                 .param("updated", Instant.now().toString())
                 .param("error", SecretRedactor.redact(error))
@@ -143,6 +158,32 @@ public class RunRepository {
                     .param("explanation", SecretRedactor.redact(metric.explanation()))
                     .update();
         }
+    }
+
+    public List<Map<String, Object>> historicalDiffArtifacts() {
+        return jdbc.sql("""
+                SELECT a.run_id, a.path FROM artifacts a
+                JOIN runs r ON r.id = a.run_id
+                JOIN metrics m ON m.run_id = r.id AND m.name = 'code.files_changed'
+                WHERE a.kind = 'diff' AND r.finished_at IS NOT NULL
+                  AND COALESCE(m.explanation, '') <> 'Source changes reconstructed from the stored patch'
+                """).query().listOfRows();
+    }
+
+    public boolean correctDiffMetrics(String id, int added, int removed, int files) {
+        Map<String, Object> counts = Map.of("id", id, "added", added, "removed", removed, "files", files);
+        int updated = jdbc.sql("""
+                UPDATE metrics
+                SET value = CASE name WHEN 'code.lines_added' THEN :added
+                                      WHEN 'code.lines_removed' THEN :removed ELSE :files END,
+                    explanation = 'Source changes reconstructed from the stored patch'
+                WHERE run_id = :id AND name IN ('code.files_changed', 'code.lines_added', 'code.lines_removed')
+                """).params(counts).update();
+        jdbc.sql("""
+                UPDATE runs SET live_files_changed = :files, live_lines_added = :added, live_lines_removed = :removed
+                WHERE id = :id
+                """).params(counts).update();
+        return updated > 0;
     }
 
     public void insertEvent(String runId, int seq, String type, String payload) {
@@ -345,6 +386,13 @@ public class RunRepository {
                      AND r.id IN (
                         SELECT run_id FROM comparison_runs WHERE comparison_id = :comparison_id
                      )
+                     AND ((r.status NOT IN ('queued', 'preparing', 'agent_running', 'evaluating', 'paused', 'running', 'skipped')
+                           AND COALESCE(r.failure_category, '') <> 'never_started')
+                          OR NOT EXISTS (
+                              SELECT 1 FROM comparisons c WHERE c.id = :comparison_id
+                              AND CASE WHEN json_valid(c.request_json)
+                                       THEN json_extract(c.request_json, '$.design.finishedOnly') END = 1
+                          ))
                     """);
             params.put("comparison_id", comparisonId);
         } else if (notBlank(experimentId)) {
@@ -421,6 +469,8 @@ public class RunRepository {
                         SELECT
                           SUM(CASE WHEN COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS total_runs,
                           SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('queued','preparing','agent_running','evaluating') THEN 1 ELSE 0 END) AS active_runs,
+                          SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('preparing','agent_running','evaluating') THEN 1 ELSE 0 END) AS running_runs,
+                          SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status = 'queued' THEN 1 ELSE 0 END) AS queued_runs,
                           SUM(CASE WHEN COALESCE(archived, 0) = 0 AND success = 1 THEN 1 ELSE 0 END) AS successes,
                           SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status IN ('succeeded','failed') THEN 1 ELSE 0 END) AS completed,
                           SUM(CASE WHEN COALESCE(archived, 0) = 0 AND status = 'invalid' THEN 1 ELSE 0 END) AS invalid_runs
@@ -469,6 +519,32 @@ public class RunRepository {
                 .param("id", experimentId)
                 .query()
                 .listOfRows();
+    }
+
+    public boolean prepareQueuedRun(String id) {
+        return jdbc.sql("UPDATE runs SET status = 'preparing' WHERE id = :id AND status = 'queued'")
+                .param("id", id).update() == 1;
+    }
+
+    public List<String> cancelPendingBatchRuns(String experimentId, String reason) {
+        return jdbc.sql("""
+                UPDATE runs
+                SET status = 'cancelled', cancelled = 1, failure_kind = 'cancelled',
+                    failure_category = CASE WHEN started_at IS NULL THEN 'never_started' ELSE 'cancelled' END,
+                    error = :reason, last_activity_note = :reason, finished_at = :now
+                WHERE experiment_id = :id AND status IN ('queued', 'paused')
+                RETURNING id
+                """).param("id", experimentId).param("reason", SecretRedactor.redact(reason))
+                .param("now", Instant.now().toString()).query(String.class).list();
+    }
+
+    public boolean skipPendingRun(String id, String reason) {
+        return jdbc.sql("""
+                UPDATE runs SET status = 'skipped', failure_kind = 'skipped', failure_category = 'never_started',
+                    error = :reason, success = NULL, finished_at = :now
+                WHERE id = :id AND status IN ('queued', 'preparing')
+                """).param("id", id).param("reason", SecretRedactor.redact(reason))
+                .param("now", Instant.now().toString()).update() == 1;
     }
 
     public void updateExperimentMeta(String id, String name, String description) {
@@ -614,6 +690,39 @@ public class RunRepository {
                 .param("description", SecretRedactor.redact(description))
                 .param("updated", Instant.now().toString())
                 .update();
+    }
+
+    public void updateExperimentDesign(String id, String name, String description, String requestJson) {
+        jdbc.sql("""
+                UPDATE comparisons SET name = :name, description = :description, request_json = :request, updated_at = :updated
+                WHERE id = :id
+                """).param("id", id).param("name", SecretRedactor.redact(name))
+                .param("description", SecretRedactor.redact(description)).param("request", SecretRedactor.redact(requestJson))
+                .param("updated", Instant.now().toString()).update();
+    }
+
+    public List<String> comparisonMembers(String id) {
+        return jdbc.sql("SELECT run_id FROM comparison_runs WHERE comparison_id = :id ORDER BY run_id")
+                .param("id", id).query(String.class).list();
+    }
+
+    public void replaceComparisonMembers(String id, List<String> members) {
+        jdbc.sql("DELETE FROM comparison_runs WHERE comparison_id = :id").param("id", id).update();
+        addRunsToComparison(id, members);
+    }
+
+    public List<Map<String, Object>> coverageRuns() {
+        return coverageRuns(false);
+    }
+
+    public List<Map<String, Object>> coverageRuns(boolean includeArchived) {
+        return jdbc.sql("""
+                SELECT id, experiment_id, status, success, failure_category, failure_kind, build_success,
+                       config_json, environment_json, task_id, task_family, task_version, language, agent,
+                       model, skill_id, tooling_profile, archived, created_at
+                FROM runs WHERE :include_archived = 1 OR COALESCE(archived, 0) = 0
+                ORDER BY created_at, id
+                """).param("include_archived", includeArchived ? 1 : 0).query().listOfRows();
     }
 
     public Optional<Map<String, Object>> findComparison(String id) {

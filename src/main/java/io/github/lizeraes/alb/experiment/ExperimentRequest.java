@@ -24,8 +24,19 @@ public record ExperimentRequest(
         List<String> reusedRunIds,
         String researchQuestion,
         String hypothesis,
-        boolean reuseOnly
+        boolean reuseOnly,
+        Map<String, List<String>> languageMcp
 ) {
+    public ExperimentRequest(List<String> taskIds, List<String> languages, List<String> agents, List<String> models,
+                             List<String> toolingProfiles, int repetitions, int concurrency, Duration timeout,
+                             Double costBudgetUsd, boolean runAll, String name, PerformanceSettings performance,
+                             Duration batchTimeout, Map<String, List<String>> languageSkills, Map<String, List<String>> agentModels,
+                             List<String> reusedRunIds, String researchQuestion, String hypothesis, boolean reuseOnly) {
+        this(taskIds, languages, agents, models, toolingProfiles, repetitions, concurrency, timeout, costBudgetUsd,
+                runAll, name, performance, batchTimeout, languageSkills, agentModels, reusedRunIds,
+                researchQuestion, hypothesis, reuseOnly, Map.of());
+    }
+
     public ExperimentRequest(List<String> taskIds, List<String> languages, List<String> agents, List<String> models,
                              List<String> toolingProfiles, int repetitions, int concurrency, Duration timeout,
                              Double costBudgetUsd, boolean runAll, String name, PerformanceSettings performance,
@@ -57,6 +68,7 @@ public record ExperimentRequest(
             performance = PerformanceSettings.disabled();
         }
         languageSkills = copySelections(languageSkills);
+        languageMcp = copySelections(languageMcp);
         agentModels = copySelections(agentModels);
         reusedRunIds = reusedRunIds == null ? List.of() : List.copyOf(reusedRunIds);
     }

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CommandRunnerTest {
@@ -56,6 +57,7 @@ class CommandRunnerTest {
     void pauseFreezesTheRunTimeoutClock() throws Exception {
         CommandRunner runner = new CommandRunner();
         CancellationToken token = new CancellationToken();
+        token.limitDuration(Duration.ofMillis(350));
         Thread worker = Thread.ofVirtual().start(() -> {
             try {
                 Thread.sleep(80);
@@ -81,5 +83,18 @@ class CommandRunnerTest {
         worker.join();
         assertEquals(0, result.exitCode());
         assertTrue(!result.timedOut());
+    }
+
+    @Test
+    void expiredRunBudgetPreventsStartingAnotherCommand() throws Exception {
+        CancellationToken token = new CancellationToken();
+        token.limitDuration(Duration.ZERO);
+        Path marker = temp.resolve("started");
+        CommandResult result = new CommandRunner().run(new CommandRequest(
+                List.of("touch", marker.toString()), temp, Map.of(), Duration.ofSeconds(30),
+                temp.resolve("out"), temp.resolve("err"), null, true, true, null
+        ), token);
+        assertTrue(result.timedOut());
+        assertFalse(Files.exists(marker));
     }
 }

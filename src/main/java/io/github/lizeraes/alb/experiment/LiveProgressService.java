@@ -175,7 +175,7 @@ public class LiveProgressService {
         Instant now = Instant.now();
         boolean paused = (progress != null && progress.paused) || "paused".equals(status);
         boolean active = !RunStatus.fromId(status == null ? "queued" : status).terminal();
-        boolean clockRunning = "agent_running".equals(status) && !paused;
+        boolean clockRunning = "agent_running".equals(status) && started != null && ended == null && !paused;
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("runId", runId);
         body.put("status", status);
@@ -659,6 +659,17 @@ public class LiveProgressService {
                 progress.startedAt = Instant.now();
             }
             progress.lastEventAt = Instant.now();
+        }
+        persist(progress, true);
+    }
+
+    public void markAgentFinished(String runId) {
+        LiveProgress progress = live.get(runId);
+        if (progress == null) return;
+        synchronized (progress) {
+            if (progress.startedAt != null && progress.endedAt == null) {
+                progress.endedAt = Instant.now();
+            }
         }
         persist(progress, true);
     }

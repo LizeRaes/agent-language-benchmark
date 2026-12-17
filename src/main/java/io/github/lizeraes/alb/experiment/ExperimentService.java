@@ -27,7 +27,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class ExperimentService {
@@ -48,7 +47,6 @@ public class ExperimentService {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ConcurrentHashMap<String, CancellationToken> cancellations = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CancellationToken> runControls = new ConcurrentHashMap<>();
-    private final AtomicBoolean stopping = new AtomicBoolean(false);
     static final String RESTART_INTERRUPT = "Dashboard restarted while this run was in progress. Finished runs and live output were kept.";
 
     public ExperimentService(
@@ -111,7 +109,6 @@ public class ExperimentService {
         int concurrency = experiment == null ? 1 : Math.max(1, ExperimentLabel.intValue(experiment.get("concurrency")));
         CancellationToken token = new CancellationToken();
         cancellations.put(experimentId, token);
-        stopping.set(false);
         log.info("Resuming batch {} with {} queued run(s)", experimentId, queued.size());
         executor.submit(() -> runExperiment(experimentId, timeout, batchTimeout, concurrency, token));
     }
@@ -139,20 +136,21 @@ public class ExperimentService {
         return response;
     }
 
-    private Map<String, Object> plannedContext(PlannedAttempt attempt, Map<String, String> settings) {
+    Map<String, Object> plannedContext(PlannedAttempt attempt, Map<String, String> settings) {
         var task = catalog.require(attempt.taskId());
         Map<String, Object> values = new LinkedHashMap<>();
-        values.put("taskId", task.id());
+        values.put("taskId", task.title());
         values.put("taskFamily", task.family());
         values.put("taskVersion", task.version());
-        values.put("language", attempt.language().id());
-        values.put("agent", attempt.agent().id());
+        values.put("language", attempt.language().displayName());
+        values.put("agent", attempt.agent().displayName());
         String model = attempt.model().isBlank() ? settings.getOrDefault("model", "") : attempt.model();
         values.put("model", model.isBlank() ? "Agent default" : model);
         values.put("agentSettings", settings);
-        values.put("skillId", attempt.skillId());
+        values.put("skillId", attempt.skillName() == null ? attempt.skillId() : attempt.skillName());
         values.put("skillState", attempt.skillId() == null ? "disabled" : "recorded");
         values.put("toolingProfile", attempt.toolingProfile().id());
+        values.put("mcp", attempt.mcp() == null ? "Without MCP" : attempt.mcp().name());
         return values;
     }
 
@@ -184,6 +182,24 @@ public class ExperimentService {
 
     public synchronized String start(ExperimentRequest request, String description) {
         List<PlannedAttempt> attempts = planner.design(request).attempts();
+        return startBatch(request, description, attempts, snapshots(attempts), Map.of(), () -> {}, id -> {}, "user_launched");
+    }
+
+    synchronized String startPlanned(ExperimentRequest request, String description, List<PlannedAttempt> attempts,
+                                     Map<AgentId, Map<String, String>> snapshots, java.util.function.Consumer<String> linkBatch) {
+        return startPlanned(request, description, attempts, snapshots, Map.of(), () -> {}, linkBatch);
+    }
+
+    synchronized String startPlanned(ExperimentRequest request, String description, List<PlannedAttempt> attempts,
+                                     Map<AgentId, Map<String, String>> snapshots, Map<AgentId, String> agentVersions,
+                                     Runnable preflight, java.util.function.Consumer<String> linkBatch) {
+        return startBatch(request, description, attempts, snapshots, agentVersions, preflight, linkBatch,
+                "comparison_completion");
+    }
+
+    private String startBatch(ExperimentRequest request, String description, List<PlannedAttempt> attempts,
+                              Map<AgentId, Map<String, String>> snapshots, Map<AgentId, String> agentVersions,
+                              Runnable preflight, java.util.function.Consumer<String> linkBatch, String origin) {
         List<Map<String, Object>> reused = reusableRuns(request);
         if (attempts.isEmpty() && reused.isEmpty()) {
             throw new IllegalArgumentException("Select at least one valid configuration or a finished run");
@@ -191,9 +207,9 @@ public class ExperimentService {
         String experimentId = UUID.randomUUID().toString();
         Duration timeout = timeout(request);
         int concurrency = request.concurrency();
-        Map<AgentId, Map<String, String>> snapshots = snapshots(attempts);
         Map<String, Object> observedEnvironment = attempts.isEmpty() ? Map.of() : environment.capture();
         transactions.executeWithoutResult(transaction -> {
+            preflight.run();
             int batchNumber = repository.nextBatchNumber();
             repository.insertExperiment(
                     experimentId,
@@ -203,47 +219,60 @@ public class ExperimentService {
                     jsonMapper.writeValueAsString(request),
                     attempts.size(),
                     concurrency,
-                    batchNumber
+                    batchNumber,
+                    origin
             );
             for (Map<String, Object> run : reused) {
                 repository.addReusedRun(experimentId, String.valueOf(run.get("id")));
             }
             for (PlannedAttempt attempt : attempts) {
-                orchestrator.createQueuedRun(experimentId, attempt, timeout, snapshots.get(attempt.agent()), observedEnvironment);
+                Map<String, Object> queuedEnvironment = new LinkedHashMap<>(observedEnvironment);
+                String agentVersion = agentVersions.get(attempt.agent());
+                if (agentVersion != null) queuedEnvironment.put("agentCliVersion", agentVersion);
+                orchestrator.createQueuedRun(experimentId, attempt, timeout, snapshots.get(attempt.agent()), queuedEnvironment);
             }
+            linkBatch.accept(experimentId);
             repository.updateExperimentStatus(experimentId, attempts.isEmpty() ? "succeeded" : "running", null);
         });
         if (!attempts.isEmpty()) {
             CancellationToken token = new CancellationToken();
             cancellations.put(experimentId, token);
-            stopping.set(false);
             executor.submit(() -> runExperiment(experimentId, timeout, request.batchTimeout(), concurrency, token));
         }
         return experimentId;
     }
 
-    public void stop(String experimentId) {
-        stopping.set(true);
-        CancellationToken token = cancellations.get(experimentId);
-        if (token != null) {
-            token.cancel();
-        } else {
-            cancellations.values().forEach(CancellationToken::cancel);
-        }
-        if (experimentId != null) {
-            repository.updateExperimentStatus(experimentId, "cancelled", "Stop requested");
-        }
+    public synchronized Map<String, Object> stop(String experimentId) {
+        String note = "Batch cancelled";
+        List<String> pending = transactions.execute(transaction -> {
+            if (repository.findExperiment(experimentId).isEmpty()) {
+                throw new IllegalArgumentException("Unknown batch");
+            }
+            List<String> cancelled = repository.cancelPendingBatchRuns(experimentId, note);
+            CancellationToken token = cancellations.get(experimentId);
+            if (token != null) {
+                token.cancel();
+            }
+            if (token != null || !cancelled.isEmpty() || repository.activeExperimentIds().contains(experimentId)) {
+                repository.updateExperimentStatus(experimentId, "cancelled", note);
+            }
+            return cancelled;
+        });
+        pending.forEach(runId -> live.finish(runId, "cancelled", note));
+        Object status = repository.findExperiment(experimentId).orElseThrow().get("status");
+        return Map.of("experimentId", experimentId, "status", status, "cancelledPendingRuns", pending.size());
     }
 
     public void stopAll() {
-        stopping.set(true);
-        cancellations.values().forEach(CancellationToken::cancel);
         for (String id : repository.activeExperimentIds()) {
-            repository.updateExperimentStatus(id, "cancelled", "Stop requested");
+            stop(id);
         }
     }
 
-    public Map<String, Object> pause(String experimentId) {
+    public synchronized Map<String, Object> pause(String experimentId) {
+        if ("cancelled".equals(repository.findExperiment(experimentId).orElseThrow().get("status"))) {
+            return Map.of("experimentId", experimentId, "status", "cancelled", "pausedRuns", 0);
+        }
         CancellationToken token = cancellations.get(experimentId);
         if (token != null) {
             token.pause();
@@ -262,7 +291,10 @@ public class ExperimentService {
         return Map.of("experimentId", experimentId, "status", "paused", "pausedRuns", paused);
     }
 
-    public Map<String, Object> resume(String experimentId) {
+    public synchronized Map<String, Object> resume(String experimentId) {
+        if ("cancelled".equals(repository.findExperiment(experimentId).orElseThrow().get("status"))) {
+            return Map.of("experimentId", experimentId, "status", "cancelled", "resumedRuns", 0);
+        }
         CancellationToken token = cancellations.get(experimentId);
         if (token != null) {
             token.resume();
@@ -350,6 +382,10 @@ public class ExperimentService {
             token.resume();
         }
         Map<String, Object> run = repository.findRun(runId).orElse(Map.of());
+        String status = String.valueOf(run.get("status"));
+        if (!List.of("queued", "preparing", "agent_running", "evaluating", "paused").contains(status)) {
+            return Map.of("runId", runId, "status", status);
+        }
         String next = live.pausedFrom(runId);
         if (next == null || next.isBlank() || "paused".equals(next)) {
             next = "queued".equals(String.valueOf(run.get("status"))) ? "queued" : "agent_running";
@@ -396,7 +432,6 @@ public class ExperimentService {
                         semaphore.acquire();
                         waitWhilePaused(runToken);
                         if (token.isCancelled() || runToken.isCancelled()) {
-                            orchestrator.skip(runId, "Batch stopped before this run started");
                             return;
                         }
                         if (batchExpired(batchStart, batchTimeout) || token.isTimedOut() || runToken.isTimedOut()) {
@@ -417,9 +452,9 @@ public class ExperimentService {
                 worker.join();
             }
             String status = token.isCancelled() ? "cancelled" : (token.isTimedOut() ? "timed_out" : "succeeded");
-            repository.updateExperimentStatus(experimentId, status, token.isTimedOut() ? "Batch time budget expired" : null);
+            repository.finishExperimentIfNotCancelled(experimentId, status, token.isTimedOut() ? "Batch time budget expired" : null);
         } catch (Exception e) {
-            repository.updateExperimentStatus(experimentId, "failed", e.getMessage());
+            repository.finishExperimentIfNotCancelled(experimentId, "failed", e.getMessage());
         } finally {
             watchdog.interrupt();
             cancellations.remove(experimentId);
@@ -435,9 +470,6 @@ public class ExperimentService {
                 Duration remaining = batchTimeout.minus(Duration.between(batchStart, Instant.now()));
                 if (remaining.isZero() || remaining.isNegative()) {
                     token.timeout();
-                    for (CancellationToken runToken : runControls.values()) {
-                        runToken.timeout();
-                    }
                     log.info("Batch {} hit its time budget", experimentId);
                     return;
                 }
@@ -664,7 +696,8 @@ public class ExperimentService {
                     stringList(node.get("reusedRunIds")),
                     node.path("researchQuestion").asString(null),
                     node.path("hypothesis").asString(null),
-                    node.path("reuseOnly").asBoolean(false)
+                    node.path("reuseOnly").asBoolean(false),
+                    stringListMap(node.get("languageMcp"))
             );
         } catch (Exception e) {
             return null;

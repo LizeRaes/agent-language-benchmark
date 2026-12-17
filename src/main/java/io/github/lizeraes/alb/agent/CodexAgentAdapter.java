@@ -182,6 +182,13 @@ public class CodexAgentAdapter extends AbstractCliAdapter {
         }
         addModelFlag(args, "--model", request);
         addExtraArgs(args, request);
+        if (request.mcp() != null) {
+            String server = request.mcp().codexId();
+            args.add("-c");
+            args.add("mcp_servers." + server + ".url=" + jsonMapper.writeValueAsString(request.mcp().url()));
+            args.add("-c");
+            args.add("mcp_servers." + server + ".required=true");
+        }
         args.add(request.prompt());
         Map<String, String> env = new LinkedHashMap<>();
         String codexKey = firstNonBlankEnv("CODEX_API_KEY");

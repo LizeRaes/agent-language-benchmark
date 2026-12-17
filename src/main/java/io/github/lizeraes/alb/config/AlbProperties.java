@@ -13,8 +13,9 @@ public class AlbProperties {
     private Path privateDir;
     private Path tasksDir = Path.of("tasks");
     private Path skillsDir = Path.of("skills");
+    private Path mcpDir = Path.of("mcp");
     private Path frontendDir = Path.of("frontend/dist");
-    private Duration defaultTimeout = Duration.ofMinutes(20);
+    private Duration defaultTimeout = Duration.ofMinutes(2);
     private int defaultConcurrency = 1;
     private int backupRetentionDays = 14;
     private String attribution = "Agentic Language Benchmark · github.com/lizeraes/agent-language-benchmark";
@@ -61,6 +62,14 @@ public class AlbProperties {
 
     public void setSkillsDir(Path skillsDir) {
         this.skillsDir = skillsDir;
+    }
+
+    public Path getMcpDir() {
+        return mcpDir;
+    }
+
+    public void setMcpDir(Path mcpDir) {
+        this.mcpDir = mcpDir;
     }
 
     public Path getFrontendDir() {

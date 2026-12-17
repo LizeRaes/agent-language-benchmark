@@ -14,14 +14,15 @@ spring:
     default-property-inclusion: non_null
 
 server:
-  port: 8080
+  port: 8085
 
 alb:
   version: 0.1.0
   data-dir: ${ALB_DATA_DIR:./data}
   tasks-dir: ${ALB_TASKS_DIR:./tasks}
+  mcp-dir: ${ALB_MCP_DIR:./mcp}
   frontend-dir: ${ALB_FRONTEND_DIR:./frontend/dist}
-  default-timeout: PT20M
+  default-timeout: PT2M
   default-concurrency: 1
   backup-retention-days: 14
   attribution: "Agentic Language Benchmark · github.com/lizeraes/agent-language-benchmark"

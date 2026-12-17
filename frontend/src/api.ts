@@ -15,6 +15,12 @@ export async function putJson<T>(path: string, body: unknown = {}): Promise<T> {
   return sendJson<T>(path, "PUT", body);
 }
 
+export async function deleteJson<T>(path: string): Promise<T> {
+  const response = await fetch(path, { method: "DELETE" });
+  if (!response.ok) throw new Error(await errorMessage(response));
+  return response.json() as Promise<T>;
+}
+
 async function sendJson<T>(path: string, method: string, body: unknown): Promise<T> {
   const response = await fetch(path, {
     method,
@@ -200,6 +206,7 @@ export type ExperimentRow = {
   created_at: string;
   finished_at?: string;
   planned_attempts: number;
+  launch_origin?: "user_launched" | "comparison_completion";
   run_count: number;
   successes: number;
   completed: number;
@@ -368,6 +375,10 @@ export type LiveRun = {
   taskTitle: string;
   language: string;
   languageLabel?: string;
+  baseLanguageLabel?: string;
+  skillState?: string;
+  mcpName?: string;
+  jdkVersion?: string;
   skillId?: string | null;
   skillName?: string | null;
   agent: string;

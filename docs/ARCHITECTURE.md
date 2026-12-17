@@ -331,6 +331,8 @@ Do not describe a parameter as controlled merely because its recorded value is u
 
 Allow provenance details to be expanded without cluttering the primary summary.
 
+Launch batch configures new execution. Design experiment edits a saved comparison's evidence, either by selecting batches and runs or by describing a parameter matrix. Coverage counts distinguish verified finished runs, verified work in progress, and possible historical matches with incomplete provenance. The finished-runs filter defaults on. Saving updates the comparison without executing work. Follow-up actions queue either the remaining shortfall or an explicit number of additional runs for a selected combination in a separate batch linked to the design.
+
 ## 11. Analytics architecture
 
 Generalize the existing `ComparisonEngine` and associated frontend components.

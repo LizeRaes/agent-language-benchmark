@@ -1,8 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { getJson, postJson, runLabel, statusLabel, type LiveRun } from "../api";
+import { batchTitle, getJson, postJson, runLabel, statusLabel, type LiveRun } from "../api";
 import { parseUnifiedDiff, pathParts, type DiffFile } from "../diff";
 import { AgentChip, LanguageChip, ModelChip, TaskChip } from "../tags";
+
+type ToolActivity = {
+  kind: "mcp" | "skill";
+  source?: string;
+  command: string;
+  arguments?: string;
+  response?: string;
+  status: "started" | "completed" | "failed";
+  tokens?: { input?: number; output?: number; reasoning?: number };
+};
 
 type TimelineEvent = {
   seq: number;
@@ -10,6 +20,7 @@ type TimelineEvent = {
   type?: string;
   payload_json?: string;
   readable?: string | null;
+  toolActivity?: ToolActivity;
 };
 
 type RunDetail = {
@@ -18,9 +29,12 @@ type RunDetail = {
   task_id: string;
   taskTitle?: string;
   experiment_id?: string;
+  experiment_name?: string;
   language: string;
   languageLabel?: string;
   languageKey?: string;
+  skillId?: string | null;
+  skillName?: string | null;
   agent: string;
   agentLabel?: string;
   model?: string;
@@ -53,6 +67,7 @@ type RunDetail = {
 export default function RunPage() {
   const { id } = useParams();
   const [run, setRun] = useState<RunDetail | null>(null);
+  const activityLog = useRef<HTMLDetailsElement>(null);
   const [diffText, setDiffText] = useState("");
   const [diffReady, setDiffReady] = useState(false);
   const [artifact, setArtifact] = useState("");
@@ -97,6 +112,12 @@ export default function RunPage() {
   if (!run) return <p className="lede">Loading run…</p>;
 
   const archived = Boolean(run.archived);
+  const skillId = run.skillId || parameter(run, "skillId");
+  const skillName = run.skillName || parameter(run, "skillName") || skillId;
+  const mcpName = parameter(run, "mcpDisplayName") || parameter(run, "mcp");
+  const toolCalls = activity.flatMap((event) => event.toolActivity ? [event.toolActivity] : []);
+  const stdout = run.artifacts.find((item) => item.kind === "agent-stdout");
+  const rawEvents = run.artifacts.find((item) => item.kind === "agent-events" && item.available !== false);
   const added = parsed.files.reduce((sum, file) => sum + file.added, 0);
   const removed = parsed.files.reduce((sum, file) => sum + file.removed, 0);
   const active = run.status === "agent_running" || run.status === "evaluating" || run.status === "preparing" || run.status === "queued";
@@ -104,18 +125,41 @@ export default function RunPage() {
   async function loadArtifact(nextKind: string) {
     setKind(nextKind);
     if (!id) return;
-    const response = await fetch(`/api/runs/${id}/artifacts/${nextKind}`);
-    setArtifact(await response.text());
+    const artifactKind = nextKind === "raw" ? (rawEvents?.kind ?? (stdout?.available !== false ? stdout?.kind : undefined)) : nextKind;
+    if (!artifactKind && nextKind === "raw") {
+      setArtifact(run?.events.map((event) => event.payload_json).filter(Boolean).join("\n") || "");
+      return;
+    }
+    if (!artifactKind) return;
+    try {
+      const response = await fetch(`/api/runs/${id}/artifacts/${artifactKind}`);
+      setArtifact(response.ok ? await response.text() : "This artifact could not be opened.");
+    } catch {
+      setArtifact("This artifact could not be opened.");
+    }
   }
 
   return (
     <div className="run-page">
       <p className="lede"><Link to="/runs">All runs</Link></p>
       <h1 className="run-identity">{runLabel(run)}</h1>
-      <p className="live-meta">{formatDate(run.created_at)}</p>
+      <p className="live-meta">
+        {run.experiment_id && <>
+          <Link to={`/batches?batchId=${encodeURIComponent(run.experiment_id)}`}>
+            {batchTitle({ batchNumber: run.batchNumber ?? run.batch_number, name: run.experiment_name })}
+          </Link>
+          {" · "}
+        </>}
+        {formatDate(run.created_at)}
+      </p>
       <div className="row" style={{ gap: 8, marginBottom: 16 }}>
         <TaskChip id={run.task_id} title={run.taskTitle} />
-        <LanguageChip id={run.languageKey || run.language} label={run.languageLabel} />
+        <LanguageChip id={run.language} label={run.languageLabel?.split(" + ")[0]} />
+        <span className={`chip ${skillId && skillId !== "without" ? "run-skill" : "model"}`}>
+          {skillId && skillId !== "without" ? `Skill: ${skillName}` :
+            parameter(run, "skillState") === "unknown" ? "Skill unrecorded" : "Without skill"}
+        </span>
+        <span className={`chip ${mcpName ? "run-mcp" : "model"}`}>{mcpName ? `MCP: ${mcpName}` : "Without MCP"}</span>
         <AgentChip id={run.agent} label={run.agentLabel} />
         <ModelChip model={run.modelSnapshot || run.model_snapshot || run.model} />
         <span className={`badge ${badge(run.status)}`}>
@@ -137,6 +181,13 @@ export default function RunPage() {
         </div>
       )}
 
+      <DevelopmentMetrics run={run} calls={toolCalls} onShowActivity={() => {
+        if (activityLog.current) {
+          activityLog.current.open = true;
+          activityLog.current.scrollIntoView({ block: "nearest" });
+        }
+      }} />
+
       <section className="card final-card">
         <h2>Agent’s last message</h2>
         {finalMessage ? (
@@ -157,12 +208,16 @@ export default function RunPage() {
                 : `${parsed.files.length} file${parsed.files.length === 1 ? "" : "s"} · +${added} / −${removed}${parsed.hidden ? ` · ${parsed.hidden} generated files hidden` : ""}`}
           </span>
         </div>
-        {parsed.files.map((file) => (
-          <ChangedFile key={file.path} file={file} startOpen={parsed.files.length <= 6} />
+        {parsed.files.slice(0, 3).map((file) => (
+          <ChangedFile key={file.path} file={file} startOpen={parsed.files.length === 1} />
         ))}
+        {parsed.files.length > 3 && <details className="more-diff-files" key={run.id}>
+          <summary>Show {parsed.files.length - 3} more {parsed.files.length === 4 ? "file" : "files"}</summary>
+          {parsed.files.slice(3).map((file) => <ChangedFile key={file.path} file={file} startOpen={false} />)}
+        </details>}
       </section>
 
-      <details className="card log-details">
+      <details className="card log-details" ref={activityLog}>
         <summary>Activity log · {activity.length} steps</summary>
         {activity.length === 0 ? (
           <p className="caption">No readable progress events.</p>
@@ -171,7 +226,7 @@ export default function RunPage() {
             {activity.map((event) => (
               <div key={event.seq} className="activity-row">
                 <time>{formatDate(event.ts) || `#${event.seq}`}</time>
-                <span>{event.readable}</span>
+                <span>{event.toolActivity ? appendToolActivity(event.readable, event.toolActivity) : event.readable}</span>
               </div>
             ))}
           </div>
@@ -221,9 +276,15 @@ export default function RunPage() {
         </div>
         <h3>Stored artifacts</h3>
         <div className="row toolbar">
-          {run.artifacts.map((item) => (
-            <button key={item.kind} className={item.kind === kind ? "" : "secondary"}
-              disabled={item.available === false} onClick={() => loadArtifact(item.kind)}>
+          {stdout && <button className={kind === stdout.kind ? "compact" : "secondary compact"}
+            disabled={stdout.available === false} onClick={() => void loadArtifact(stdout.kind)}>Agent stdout</button>}
+          {(rawEvents || (stdout && stdout.available !== false) || run.events.length > 0) && <button
+            className={kind === "raw" ? "compact" : "secondary compact"} onClick={() => void loadArtifact("raw")}>
+            Raw
+          </button>}
+          {run.artifacts.filter((item) => item.kind !== "agent-stdout" && item.kind !== "agent-events").map((item) => (
+            <button key={item.kind} className={item.kind === kind ? "compact" : "secondary compact"}
+              disabled={item.available === false} onClick={() => void loadArtifact(item.kind)}>
               {item.kind}{item.available === false ? " · unavailable" : ""}
             </button>
           ))}
@@ -232,6 +293,79 @@ export default function RunPage() {
       </details>
     </div>
   );
+}
+
+function appendToolActivity(readable: string | null | undefined, call: ToolActivity) {
+  const tokens = tokenLabels(call.tokens);
+  const original = readable || (call.kind === "mcp" ? "mcp_tool_call" : `command_execution · ${call.command}`);
+  const details = call.kind === "mcp"
+    ? [call.source, call.command + (call.arguments ? `(${call.arguments})` : "")]
+    : [call.source ? `Skill: ${call.source}` : "Skill"];
+  const response = call.response || (call.status === "started" ? "No completion recorded" : "No text recorded");
+  return [original, ...details, `${call.status === "failed" ? "Error" : "Response"}: ${response}`,
+    tokens.length ? `Tokens: ${tokens.join(" · ")}` : undefined].filter(Boolean).join(" · ");
+}
+
+function tokenLabels(tokens: ToolActivity["tokens"]) {
+  return ([[tokens?.input, "in"], [tokens?.output, "out"], [tokens?.reasoning, "reasoning"]] as const)
+    .flatMap(([value, name]) => value == null ? [] : [`${value.toLocaleString()} ${name}`]);
+}
+
+function parameter(run: RunDetail, key: string) {
+  const value = run.inputParameters?.[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function promptToResponseMs(run: RunDetail) {
+  if (run.agent !== "codex" || run.live?.clockRunning) return undefined;
+  let firstTurn: number | undefined;
+  let lastTurn: number | undefined;
+  let response: number | undefined;
+  for (const event of run.events) {
+    const time = Date.parse(event.ts || "");
+    if (!Number.isFinite(time)) continue;
+    const type = payloadType(event.payload_json);
+    if (type === "turn.started") {
+      firstTurn ??= time;
+      lastTurn = time;
+    } else if (type === "turn.completed" || type === "turn.failed") {
+      response = time;
+    }
+  }
+  const dispatched = Date.parse(run.live?.startedAt || "");
+  const start = Number.isFinite(dispatched) ? dispatched : firstTurn;
+  if (start == null || response == null || response < start || (lastTurn != null && response < lastTurn)) return undefined;
+  return response - start;
+}
+
+function DevelopmentMetrics({ run, calls, onShowActivity }: { run: RunDetail; calls: ToolActivity[]; onShowActivity: () => void }) {
+  const metric = (key: string) => run.metrics.find((item) => item.name === key)?.value;
+  const tokens = metric("tokens.total") ?? (run.live?.tokensReported ? run.live.totalTokens : undefined);
+  const usage = tokenLabels({
+    input: metric("tokens.input") ?? undefined, output: metric("tokens.output") ?? undefined,
+    reasoning: metric("tokens.reasoning") ?? undefined
+  });
+  const promptToResponse = promptToResponseMs(run);
+  const time = promptToResponse ?? metric("agent.wall_clock_ms") ??
+    (run.live?.startedAt ? (run.live.elapsedSeconds ?? 0) * 1000 : undefined);
+  const actions = calls.filter((call) => call.kind === "skill").length;
+  const mcpCalls = calls.filter((call) => call.kind === "mcp").length;
+  const codex = run.agent === "codex";
+  const hasTrace = codex && run.events.some((event) => Boolean(payloadType(event.payload_json)));
+  return <section className="card">
+    <h2>Agent development</h2>
+    <div className="row">
+      <span>Tokens <strong>{tokens == null ? "—" : tokens.toLocaleString()}</strong>
+        {usage.length > 0 && <> ({usage.join(" · ")})</>}</span>
+      <span title={promptToResponse != null ? "From prompt dispatch to the last Codex turn response" : "Agent time only, excluding benchmark evaluation"}>
+        Development time <strong>{time == null ? "—" : (time / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " s"}</strong>
+      </span>
+      <span title="Counts traced skill reads and script calls. Native loads can be absent.">Skill calls: <strong>{hasTrace ? actions : "—"}</strong></span>
+      <span title="Counts distinct calls recorded in the Codex trace.">MCP calls: <strong>{hasTrace ? mcpCalls : "—"}</strong></span>
+      {calls.length > 0 && <button type="button" className="secondary compact" onClick={onShowActivity}>View tool activity</button>}
+    </div>
+    {codex && calls.length > 0 && !calls.some((call) => call.tokens) && <p className="caption">Per-call token counts are unavailable in this trace.</p>}
+  </section>;
 }
 
 function ChangedFile({ file, startOpen }: { file: DiffFile; startOpen: boolean }) {
@@ -250,7 +384,7 @@ function ChangedFile({ file, startOpen }: { file: DiffFile; startOpen: boolean }
         </span>
         <span className="diff-file-stat"><em>+{file.added}</em> <i>−{file.removed}</i></span>
       </summary>
-      <FileDiff file={file} />
+      {open && <FileDiff file={file} />}
     </details>
   );
 }
@@ -303,13 +437,17 @@ function finalMessageOf(run: RunDetail): string | null {
   return null;
 }
 
-function activityRows(run: RunDetail | null, finalMessage: string | null): Array<{ seq: number; ts?: string; readable: string }> {
+function activityRows(run: RunDetail | null, finalMessage: string | null): TimelineEvent[] {
   if (!run) return [];
   const events: TimelineEvent[] = run.timeline && run.timeline.length > 0
     ? run.timeline
     : run.events.map((event) => ({ ...event, readable: null }));
-  const rows: Array<{ seq: number; ts?: string; readable: string }> = [];
+  const rows: TimelineEvent[] = [];
   for (const event of events) {
+    if (event.toolActivity) {
+      rows.push(event);
+      continue;
+    }
     const kind = payloadType(event.payload_json);
     if (kind === "result" || kind === "init" || kind === "system" || kind === "user") continue;
     const readable = (event.readable || "").trim();

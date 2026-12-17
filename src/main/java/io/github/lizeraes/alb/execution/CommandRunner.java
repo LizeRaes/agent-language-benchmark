@@ -35,6 +35,10 @@ public class CommandRunner {
             }
         }
         env.putAll(request.extraEnv());
+        if (cancellation != null && cancellation.isStopped()) {
+            boolean cancelled = cancellation.isCancelled();
+            return new CommandResult(-1, Duration.ZERO, !cancelled, cancelled);
+        }
         Process process = builder.start();
         if (request.processObserver() != null) {
             request.processObserver().accept(process);

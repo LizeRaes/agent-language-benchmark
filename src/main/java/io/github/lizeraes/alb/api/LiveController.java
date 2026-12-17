@@ -2,6 +2,8 @@ package io.github.lizeraes.alb.api;
 
 import io.github.lizeraes.alb.analysis.SpendEstimator;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
+import io.github.lizeraes.alb.catalog.SkillLabels;
+import io.github.lizeraes.alb.catalog.ToolingSettings;
 import io.github.lizeraes.alb.experiment.ExperimentLabel;
 import io.github.lizeraes.alb.experiment.LiveProgressService;
 import io.github.lizeraes.alb.experiment.RunViews;
@@ -10,6 +12,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,12 +31,17 @@ public class LiveController {
     private final LiveProgressService live;
     private final TaskCatalog catalog;
     private final SpendEstimator spend;
+    private final ToolingSettings tooling;
+    private final JsonMapper json;
 
-    public LiveController(RunRepository repository, LiveProgressService live, TaskCatalog catalog, SpendEstimator spend) {
+    public LiveController(RunRepository repository, LiveProgressService live, TaskCatalog catalog, SpendEstimator spend,
+                          ToolingSettings tooling, JsonMapper json) {
         this.repository = repository;
         this.live = live;
         this.catalog = catalog;
         this.spend = spend;
+        this.tooling = tooling;
+        this.json = json;
     }
 
     @GetMapping
@@ -51,6 +59,7 @@ public class LiveController {
         }
         Instant cutoff = Instant.now().minusSeconds(30 * 60);
         List<Map<String, Object>> cards = new ArrayList<>();
+        var toolingOptions = tooling.options();
         int active = 0;
         int stale = 0;
         for (Map<String, Object> run : runs) {
@@ -84,6 +93,23 @@ public class LiveController {
             card.put("skillId", run.get("skill_id"));
             card.put("skillName", run.get("skill_name"));
             card.put("languageLabel", RunViews.languageLabel(run));
+            String language = String.valueOf(run.get("language"));
+            card.put("baseLanguageLabel", SkillLabels.languageName(language));
+            var configuration = RunViews.configuration(run, json);
+            card.put("skillState", configuration.get("skillState"));
+            if (configuration.get("mcp") instanceof String mcp && !mcp.isBlank()) {
+                Object label = configuration.get("mcpDisplayName");
+                if (!(label instanceof String name) || name.isBlank()) {
+                    var options = toolingOptions.get(language);
+                    label = options == null ? mcp : options.mcpServers().stream()
+                            .filter(server -> mcp.equals(server.name()) && server.displayName() != null)
+                            .map(ToolingSettings.ServerOption::displayName).findFirst().orElse(mcp);
+                }
+                card.put("mcpName", label);
+            }
+            if ("java".equals(language)) {
+                card.put("jdkVersion", RunViews.jdkVersion(run, json));
+            }
             card.put("createdAt", run.get("created_at"));
             card.put("finishedAt", run.get("finished_at"));
             card.put("active", isActive);

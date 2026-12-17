@@ -46,12 +46,12 @@ public class ExperimentController {
 
     @PostMapping("/plan")
     public Map<String, Object> plan(@RequestBody ExperimentRequestDto dto) {
-        return experiments.preview(toRequest(dto));
+        return experiments.preview(toRequest(dto, properties));
     }
 
     @PostMapping("/run")
     public Map<String, Object> run(@RequestBody ExperimentRequestDto dto) {
-        String id = experiments.start(toRequest(dto), dto.description());
+        String id = experiments.start(toRequest(dto, properties), dto.description());
         Map<String, Object> experiment = experiments.get(id);
         return Map.of(
                 "experimentId", id,
@@ -64,8 +64,7 @@ public class ExperimentController {
 
     @PostMapping("/{id}/stop")
     public Map<String, Object> stop(@PathVariable String id) {
-        experiments.stop(id);
-        return Map.of("experimentId", id, "status", "stop_requested");
+        return experiments.stop(id);
     }
 
     @PostMapping("/{id}/pause")
@@ -109,7 +108,7 @@ public class ExperimentController {
         return experiments.get(id);
     }
 
-    private ExperimentRequest toRequest(ExperimentRequestDto dto) {
+    static ExperimentRequest toRequest(ExperimentRequestDto dto, AlbProperties properties) {
         Map<String, List<String>> selections = dto.parameterSelections() == null ? Map.of() : dto.parameterSelections();
         for (String id : selections.keySet()) {
             if (!List.of("taskId", "language", "agent", "toolingProfile").contains(id)) {
@@ -144,7 +143,8 @@ public class ExperimentController {
                 dto.reusedRunIds(),
                 dto.researchQuestion(),
                 dto.hypothesis(),
-                Boolean.TRUE.equals(dto.reuseOnly())
+                Boolean.TRUE.equals(dto.reuseOnly()),
+                dto.languageMcp()
         );
     }
 }

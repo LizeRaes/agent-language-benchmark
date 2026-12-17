@@ -2,6 +2,7 @@ package io.github.lizeraes.alb.experiment;
 
 import io.github.lizeraes.alb.agent.AgentRegistry;
 import io.github.lizeraes.alb.catalog.LanguageSkill;
+import io.github.lizeraes.alb.catalog.McpServers;
 import io.github.lizeraes.alb.catalog.SkillCatalog;
 import io.github.lizeraes.alb.catalog.SkillLabels;
 import io.github.lizeraes.alb.catalog.TaskCatalog;
@@ -27,16 +28,18 @@ public class ExperimentPlanner {
     private final SkillCatalog skills;
 
     private final AgentRegistry agents;
+    private final McpServers mcp;
 
     public ExperimentPlanner(TaskCatalog catalog, SkillCatalog skills) {
-        this(catalog, skills, null);
+        this(catalog, skills, null, null);
     }
 
     @Autowired
-    public ExperimentPlanner(TaskCatalog catalog, SkillCatalog skills, AgentRegistry agents) {
+    public ExperimentPlanner(TaskCatalog catalog, SkillCatalog skills, AgentRegistry agents, McpServers mcp) {
         this.catalog = catalog;
         this.skills = skills;
         this.agents = agents;
+        this.mcp = mcp;
     }
 
     public record Plan(List<PlannedAttempt> attempts, int combinations, Map<String, Integer> exclusions) {}
@@ -59,6 +62,7 @@ public class ExperimentPlanner {
         List<LanguageId> languages = selectLanguages(request, tasks);
         List<AgentId> selectedAgents = selectAgents(request);
         Map<String, Integer> exclusions = new LinkedHashMap<>();
+        Map<String, Option> mcpOptions = new LinkedHashMap<>();
         List<Dimension> dimensions = List.of(
                 new Dimension("taskId", row -> tasks.stream().distinct().map(task -> option("taskId", task)).toList()),
                 new Dimension("language", row -> languages.stream().distinct().map(language -> {
@@ -68,6 +72,7 @@ public class ExperimentPlanner {
                 }).toList()),
                 new Dimension("skillId", row -> skillOptions(request, (LanguageId) row.get("language"))),
                 new Dimension("agent", row -> selectedAgents.stream().distinct().map(agent -> option("agent", agent)).toList()),
+                new Dimension("mcp", row -> mcpOptions(request, (LanguageId) row.get("language"), (AgentId) row.get("agent"), mcpOptions)),
                 new Dimension("model", row -> modelOptions(request, (AgentId) row.get("agent"), selectedAgents)),
                 new Dimension("toolingProfile", row -> request.toolingProfiles().stream().map(ToolingProfile::fromId)
                         .distinct().map(profile -> option("toolingProfile", profile)).toList())
@@ -104,7 +109,8 @@ public class ExperimentPlanner {
                     attempts.add(new PlannedAttempt(((TaskDefinition) values.get("taskId")).id(),
                             (LanguageId) values.get("language"), (AgentId) values.get("agent"),
                             (String) values.get("model"), (ToolingProfile) values.get("toolingProfile"),
-                            attempt, optimized, skill == null ? null : skill.id(), skill == null ? null : skill.name()));
+                            attempt, optimized, skill == null ? null : skill.id(), skill == null ? null : skills.displayName(skill),
+                            (McpServers.Binding) values.get("mcp")));
                 }
             }
         }
@@ -134,6 +140,23 @@ public class ExperimentPlanner {
             }
         }
         return options;
+    }
+
+    private List<Option> mcpOptions(ExperimentRequest request, LanguageId language, AgentId agent, Map<String, Option> resolved) {
+        List<String> selected = request.languageMcp().get(language.id());
+        if (selected == null) return List.of(new Option(Map.of(), null));
+        if (selected.isEmpty()) return List.of(excluded("Choose an MCP server or Without MCP"));
+        return selected.stream().distinct().map(name -> {
+            if (name.isBlank()) return new Option(Map.of(), null);
+            if (agent != AgentId.CODEX || mcp == null) return excluded("MCP is available with Codex CLI");
+            return resolved.computeIfAbsent(language.id() + "\n" + name, key -> {
+                try {
+                    return option("mcp", mcp.resolve(language, name));
+                } catch (IllegalArgumentException | IllegalStateException failure) {
+                    return excluded(failure.getMessage());
+                }
+            });
+        }).toList();
     }
 
     private List<Option> modelOptions(ExperimentRequest request, AgentId agent, List<AgentId> selectedAgents) {

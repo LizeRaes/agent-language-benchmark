@@ -1,0 +1,6 @@
+- Compile the project with Maven targeting Java 21. The tests must run on JDK 21 or later.
+- Make `Reading` a record with the existing `meter()` and `watts()` accessors. Preserve validation and value equality.
+- Make the `ParseResult` hierarchy sealed, with `Accepted` and `Rejected` as its only permitted implementations. Keep their existing `reading()` and `reason()` accessors. Use a Java 21 pattern-matching switch to dispatch on the result when producing the report.
+- Keep `MeterReport.parse(String)` and `MeterReport.summarize(Path)` public and preserve their results. An input line has a nonempty meter name and a non-negative integer watt reading separated by a single comma. Trim both fields. Blank lines, missing fields, extra commas, invalid integers, and negative values count as rejections. Duplicate meter names are summed using long arithmetic, with keys in first-seen order.
+- Read UTF-8 and close the file using try-with-resources. Keep the return value and exception behavior, including propagation of missing-file errors.
+- Add tests for migration-sensitive edge cases and a short README.

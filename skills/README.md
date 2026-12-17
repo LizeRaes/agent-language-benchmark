@@ -1,7 +1,8 @@
 # Language skills
 
-Drop a Markdown file or a folder containing `SKILL.md` into the language folder,
-then refresh **Launch batch**. Each selected skill becomes its own run in a batch,
+Drop a Markdown file or a folder containing `SKILL.md` into the language folder.
+The **Skills / MCP / Tools** page shows a local folder that survives deployments.
+Use **Refresh skills** to see new files before opening **Launch batch**. Each selected skill becomes its own run in a batch,
 next to a **Without a skill** baseline.
 
 ## Filenames
@@ -47,8 +48,9 @@ Write the guidance the coding agent should follow.
 Without frontmatter, the skill id is the label.
 
 Selected skills are copied into the agent workspace (`.agents/skills/`,
-`.claude/skills/`, `.cursor/skills/`) before git init, and the run prompt
-points at them.
+`.claude/skills/`, `.cursor/skills/`) before git init. Codex receives a
+`$skill-name` reference and the path to `SKILL.md` in its prompt. Use a
+lowercase kebab-case frontmatter `name` for the Codex reference.
 
 ## Automatic version tracking
 
@@ -60,21 +62,27 @@ execution provenance and JSON export. When comparing results, use the skill ID
 and fingerprint together. Older runs without a fingerprint have an unknown
 skill revision.
 
-## Proposed Git import
+## Import from Git
 
-Let users enter a Git repository URL and choose a discovered skill folder and its
-language. Allow an optional branch, tag or commit. Resolve the default branch
-when no ref is supplied. At batch launch, resolve the ref to a full commit SHA
-and fetch that revision once into a private cache. Workers then install the
-selected folder from the pinned snapshot, so all repetitions use the same files
-even if the branch moves. A new batch can resolve the latest commit, and a rerun
-can reuse the recorded commit.
+1. Open **Skills / MCP / Tools**, select the target language, and choose **Import from Git** in the **Skill** dropdown.
+2. Paste the repository's HTTPS clone URL. For a private repository, use the credentials configured in your Git credential helper.
+3. Enter a repository-relative Markdown file or the folder containing `SKILL.md`. Leave it blank to discover a root or single nested bundle. Use `.` to select a root-level bundle explicitly.
+4. Optionally specify a branch, tag, or full commit hash. A blank ref uses the default branch.
+5. If the repository supplies Codex command rules, review the file and enter its repository-relative `.rules` path. The benchmark copies it to the selected run’s `.codex/rules/` alongside its skill. Codex still applies its workspace trust and approval settings.
+6. Click **Import Git skill**. The imported revision appears in the skill picker with a short hash. The run records the full commit, source ID, path and content fingerprint.
 
-Record the repository-relative skill path, full commit SHA, and content
-fingerprint on each run. Include a sanitized source URL for public repositories
-and an opaque source ID for repositories whose URL exposes private identifiers.
-Keep the Git commit as source provenance and use the content fingerprint to
-distinguish changes to the skill itself from unrelated commits elsewhere in the
-repository. Use Git's existing authentication for private sources, and carry
-forward only the selected skill files to the agent workspace. Git URL import is
-planned.
+Git imports save automatically. Choose a skill in the dropdown to edit its display name, including for a local file. **Remove** takes the selected revision out of the picker and keeps its pinned bundle available for runs already referencing it. Reimport the same revision to restore it.
+
+Click **Fetch latest** beside a Git skill to resolve its saved ref again. Each commit remains independently selectable, so a queued batch continues to use its original snapshot when the branch moves. The repository URL and downloaded bundle live in the private runtime directory. Exported provenance uses the source ID.
+
+For the JDK modernization skill, choose **JDK modernization** in the Java skill dropdown. That entry fills the OraHub
+clone URL and `.agents/skills/java-modernize-to-jdk` bundle path. Once the
+import succeeds, use it with **Modernize a Java 8 meter report to JDK 21**.
+
+## Skill usage metrics
+
+Run details and comparison metrics report observed skill actions alongside
+agent time and tokens for Codex runs with a selected skill. A successful shell
+item that reads the bundle or runs one of its scripts provides evidence of
+access. Codex may load a skill natively without emitting either event, so a
+zero means no shell access was observed.

@@ -4,6 +4,7 @@ import io.github.lizeraes.alb.analysis.StatisticsService;
 import io.github.lizeraes.alb.config.AlbProperties;
 import io.github.lizeraes.alb.persistence.DatabaseBackupService;
 import io.github.lizeraes.alb.persistence.RunRepository;
+import io.github.lizeraes.alb.experiment.ComparisonBuilderService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -19,6 +20,7 @@ import java.util.Map;
 public class StatsController {
 
     private final RunRepository repository;
+    private final ComparisonBuilderService builder;
     private final StatisticsService statistics;
     private final AlbProperties properties;
     private final DatabaseBackupService backups;
@@ -27,9 +29,11 @@ public class StatsController {
             RunRepository repository,
             StatisticsService statistics,
             AlbProperties properties,
-            DatabaseBackupService backups
+            DatabaseBackupService backups,
+            ComparisonBuilderService builder
     ) {
         this.repository = repository;
+        this.builder = builder;
         this.statistics = statistics;
         this.properties = properties;
         this.backups = backups;
@@ -51,6 +55,8 @@ public class StatsController {
         body.put("attribution", properties.getAttribution());
         body.put("totalRuns", total);
         body.put("activeRuns", asInt(counts.get("active_runs")));
+        body.put("runningRuns", asInt(counts.get("running_runs")));
+        body.put("queuedRuns", asInt(counts.get("queued_runs")));
         body.put("invalidRuns", asInt(counts.get("invalid_runs")));
         body.put("successRate", statistics.successRate(successes, completed));
         body.put("tokens", statistics.summarize(metricValues(metrics, runs, null, "tokens.total")));
@@ -73,7 +79,8 @@ public class StatsController {
             @RequestParam(required = false) String model,
             @RequestParam(required = false) String category
     ) {
-        List<Map<String, Object>> runs = repository.listRuns(experimentId, taskId, language, agent, model, category, false, comparisonId)
+        List<Map<String, Object>> runs = builder.primaryEvidence(comparisonId,
+                repository.listRuns(experimentId, taskId, language, agent, model, category, false, comparisonId))
                 .stream()
                 .filter(StatsController::countable)
                 .toList();

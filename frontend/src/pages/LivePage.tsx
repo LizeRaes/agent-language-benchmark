@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import BatchOriginTag from "../components/BatchOriginTag";
 import { batchTitle, formatUsd, getJson, postJson, runLabel, type ExperimentRow, type LiveFeed, type LiveRun } from "../api";
 import { shortAgent } from "../tags";
 
 export default function LivePage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const batchId = params.get("batchId") || params.get("experimentId");
   const [feed, setFeed] = useState<LiveFeed | null>(null);
   const [batch, setBatch] = useState<ExperimentRow | null>(null);
+  const [activeBatches, setActiveBatches] = useState<ExperimentRow[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [cancelResult, setCancelResult] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const watching = (feed?.activeCount ?? 0) > 0;
 
@@ -21,11 +26,16 @@ export default function LivePage() {
   }, [watching]);
 
   useEffect(() => {
+    setCancelResult("");
     if (!batchId) {
       setBatch(null);
       return;
     }
-    getJson<ExperimentRow>(`/api/experiments/${batchId}`).then(setBatch).catch(() => setBatch(null));
+    let active = true;
+    getJson<ExperimentRow>(`/api/experiments/${batchId}`)
+      .then((result) => { if (active) setBatch(result); })
+      .catch(() => { if (active) setBatch(null); });
+    return () => { active = false; };
   }, [batchId]);
 
   useEffect(() => {
@@ -33,9 +43,13 @@ export default function LivePage() {
     async function poll() {
       try {
         const path = batchId ? `/api/live?batchId=${encodeURIComponent(batchId)}` : "/api/live";
-        const next = await getJson<LiveFeed>(path);
+        const [next, batches] = await Promise.all([
+          getJson<LiveFeed>(path),
+          batchId ? Promise.resolve([] as ExperimentRow[]) : getJson<ExperimentRow[]>("/api/experiments")
+        ]);
         if (!cancelled) {
           setFeed(next);
+          setActiveBatches(batches.filter((item) => ["queued", "running", "paused"].includes(item.status)));
           setError(null);
         }
       } catch (e) {
@@ -55,13 +69,71 @@ export default function LivePage() {
   if (error && !feed) return <p className="notice">{error}</p>;
   if (!feed) return <p className="lede">Connecting to live monitor…</p>;
 
+  const currentBatch = batchId ? (batch?.id === batchId ? batch : null) : activeBatches.length === 1 ? activeBatches[0] : null;
+  const cancelTarget = currentBatch && ["queued", "running", "paused"].includes(currentBatch.status)
+    && (!batchId || feed.batchId !== batchId || feed.activeCount > 0) ? currentBatch : null;
+  const cancelNumber = cancelTarget?.batchNumber ?? cancelTarget?.batch_number;
+  const batchControls = cancelTarget ? (
+    <div className="live-actions batch-controls">
+      <button type="button" className="compact batch-pause" disabled={cancelling || pausing}
+        onClick={() => toggleBatchPause(cancelTarget)}>
+        {pausing ? "Updating…" : cancelTarget.status === "paused" ? "Resume batch" : "Pause batch"}
+      </button>
+      <button type="button" className="compact batch-cancel" disabled={cancelling || pausing} onClick={() => cancelBatch(cancelTarget)}>
+        {cancelling ? "Cancelling…" : "Cancel current batch" + (cancelNumber == null ? "" : ` (${cancelNumber})`)}
+      </button>
+    </div>
+  ) : null;
+
+  async function toggleBatchPause(target: ExperimentRow) {
+    setPausing(true);
+    try {
+      await postJson(`/api/experiments/${target.id}/${target.status === "paused" ? "resume" : "pause"}`, {});
+      const next = await getJson<ExperimentRow>(`/api/experiments/${target.id}`);
+      setBatch((current) => current?.id === target.id ? next : current);
+      setActiveBatches((items) => items.map((item) => item.id === target.id ? next : item));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setPausing(false);
+    }
+  }
+
+  async function cancelBatch(target: ExperimentRow) {
+    setCancelling(true);
+    setCancelResult("");
+    try {
+      const result = await postJson<{ cancelledPendingRuns: number }>(`/api/experiments/${target.id}/stop`, {});
+      setActiveBatches((items) => items.filter((item) => item.id !== target.id));
+      setBatch((current) => current?.id === target.id ? { ...current, status: "cancelled" } : current);
+      setCancelResult(`${batchTitle(target)} cancelled. ${result.cancelledPendingRuns} pending runs cancelled.`);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   return (
     <div>
-      <h1>{batch ? batchTitle(batch) : "Live monitor"}</h1>
+      <div className="batch-heading">
+        <h1>{batch ? batchTitle(batch) : "Live monitor"}</h1>
+        {batch && <BatchOriginTag origin={batch.launch_origin} />}
+      </div>
       <p className="lede">
         {batch ? <>{[batch.description, batch.summary].filter(Boolean).join(" ")} </> : null}
         {new Date(feed.polledAt).toLocaleTimeString()} · {feed.activeCount} busy{feed.staleCount ? ` · ${feed.staleCount} stale` : ""}
       </p>
+      {!batchId && batchControls}
+      {!batchId && activeBatches.length > 1 && <label>Choose an active batch
+        <select value="" onChange={(event) => {
+          if (event.target.value) setParams({ batchId: event.target.value });
+        }}>
+          <option value="">All batches</option>
+          {activeBatches.map((item) => <option key={item.id} value={item.id}>{batchTitle(item)}</option>)}
+        </select>
+      </label>}
+      {cancelResult && <p role="status" className="notice">{cancelResult}</p>}
       {batch ? (
         <div className="live-summary">
           <div>
@@ -75,26 +147,7 @@ export default function LivePage() {
             <div className="progress-track" aria-label="Batch progress">
               <div className="progress-fill" style={{ width: progressPct(feed) }} />
             </div>
-            {batchId && (batch.status === "running" || batch.status === "paused" || (feed.activeCount ?? 0) > 0) ? (
-              <div className="live-actions" style={{ marginTop: 10 }}>
-                <button
-                  className="secondary compact"
-                  onClick={() => postJson(`/api/experiments/${batchId}/${batch.status === "paused" ? "resume" : "pause"}`, {})
-                    .then(() => getJson<ExperimentRow>(`/api/experiments/${batchId}`).then(setBatch))
-                    .catch((e) => setError(e instanceof Error ? e.message : String(e)))}
-                >
-                  {batch.status === "paused" ? "Resume batch" : "Pause batch"}
-                </button>
-                <button
-                  className="secondary compact"
-                  onClick={() => postJson(`/api/experiments/${batchId}/stop`, {})
-                    .then(() => getJson<ExperimentRow>(`/api/experiments/${batchId}`).then(setBatch))
-                    .catch((e) => setError(e instanceof Error ? e.message : String(e)))}
-                >
-                  Cancel batch
-                </button>
-              </div>
-            ) : null}
+            {batchId && batchControls}
           </div>
         </div>
       ) : null}
@@ -155,32 +208,33 @@ function LiveCard({
       <div className="live-head">
         <div className="live-title">
           <h2>{run.taskTitle}</h2>
-          <div className="live-actions">
-            {canPause(run) ? (
-              <>
-                <button
-                  className="secondary compact"
-                  onClick={() => postJson(`/api/runs/${run.id}/${run.paused || run.status === "paused" ? "resume" : "pause"}`, {})
-                    .catch((e) => onError(e instanceof Error ? e.message : String(e)))}
-                >
-                  {run.paused || run.status === "paused" ? "Resume agent" : "Pause agent"}
-                </button>
-                <button
-                  className="secondary compact"
-                  onClick={() => postJson(`/api/runs/${run.id}/stop`, {})
-                    .catch((e) => onError(e instanceof Error ? e.message : String(e)))}
-                >
-                  Cancel run
-                </button>
-              </>
-            ) : null}
-            <span className={`badge ${badge(run.status)}`}>{run.statusLabel}</span>
-          </div>
+          <span className={`badge ${badge(run.status)}`}>{run.statusLabel}</span>
         </div>
-        <p className="live-meta">
-          {runLabel(run)} · attempt {run.attempt} · {run.languageLabel || run.language} · {shortAgent(run.agent)} ·{" "}
-          <Link to={`/runs/${run.id}`}>open</Link>
+        <p className="live-meta live-parameters">
+          <span>{runLabel(run)}</span>
+          <span>Attempt {run.attempt}</span>
+          <span>{run.baseLanguageLabel || run.languageLabel || run.language}</span>
+          <span>{shortAgent(run.agent)}</span>
+          <span>{run.skillId && run.skillId !== "without" ? `With skill ${run.skillName || run.skillId}` :
+            run.skillState === "unknown" ? "Skill unrecorded" : "Without skill"}</span>
+          <span>{run.mcpName ? `With MCP ${run.mcpName}` : "Without MCP"}</span>
+          {run.language === "java" && <span>{run.jdkVersion ? `JDK ${run.jdkVersion}` : "JDK unrecorded"}</span>}
+          <span><Link to={`/runs/${run.id}`}>Open run</Link></span>
         </p>
+        {canPause(run) && (
+          <div className="live-actions run-controls">
+            <button type="button" className="compact batch-pause"
+              onClick={() => postJson(`/api/runs/${run.id}/${run.paused || run.status === "paused" ? "resume" : "pause"}`, {})
+                .catch((e) => onError(e instanceof Error ? e.message : String(e)))}>
+              {run.paused || run.status === "paused" ? "Resume agent" : "Pause agent"}
+            </button>
+            <button type="button" className="compact batch-cancel"
+              onClick={() => postJson(`/api/runs/${run.id}/stop`, {})
+                .catch((e) => onError(e instanceof Error ? e.message : String(e)))}>
+              Cancel run
+            </button>
+          </div>
+        )}
       </div>
       <p className="activity">{run.activityNote}</p>
       <div className="live-metrics">

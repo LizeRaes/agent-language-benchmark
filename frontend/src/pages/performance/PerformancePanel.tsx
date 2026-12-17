@@ -140,7 +140,7 @@ export function PerformancePanel({
     setError(null);
     try {
       const next = await postJson<Job>("/api/performance", {
-        ...scopeBody(scope),
+        runIds: eligible.map((run) => run.id),
         performance: {
           enabled: true,
           tracks,
@@ -237,7 +237,7 @@ export function PerformancePanel({
           </div>
           <div className="row">
             <button onClick={() => void start()} disabled={busy || running || eligible.length === 0}>
-              {running ? "Measuring…" : eligible.length === 1 ? "Measure this run" : `Measure ${eligible.length} runs`}
+              {running ? "Measuring…" : eligible.length === 0 ? "No runs to measure" : eligible.length === 1 ? "Measure this run" : `Measure ${eligible.length} runs`}
             </button>
             {snapshot?.observedMetrics?.length ? (
               <span className="caption" style={{ margin: 0 }}>
@@ -371,16 +371,6 @@ function scopeQuery(scope: PerfScope): string {
   for (const id of scope.runIds ?? []) params.append("runIds", id);
   const text = params.toString();
   return text ? `?${text}` : "";
-}
-
-function scopeBody(scope: PerfScope): PerfScope {
-  return {
-    runId: scope.runId,
-    batchId: scope.batchId,
-    batchIds: scope.batchIds,
-    comparisonId: scope.comparisonId,
-    runIds: scope.runIds
-  };
 }
 
 function toggleTrack(list: string[], id: string): string[] {

@@ -73,6 +73,37 @@ class PersistenceTest {
     JsonMapper mapper;
 
     @Test
+    void cancellingAPausedBatchCancelsOnlyItsPendingRunsAndKeepsFinishedResults() {
+        String batch = UUID.randomUUID().toString();
+        String other = UUID.randomUUID().toString();
+        repository.insertExperiment(batch, "To cancel", "", null, "{}", 3, 1, repository.nextBatchNumber());
+        repository.insertExperiment(other, "Other batch", "", null, "{}", 1, 1, repository.nextBatchNumber());
+        repository.updateExperimentStatus(batch, "paused", null);
+        repository.updateExperimentStatus(other, "paused", null);
+
+        var plan = new PlannedAttempt("ledger-from-scratch", LanguageId.JAVA, AgentId.CODEX, "",
+                ToolingProfile.BASELINE, 1, false);
+        String finished = orchestrator.createQueuedRun(batch, plan, Duration.ofMinutes(2), Map.of(), Map.of());
+        String queued = orchestrator.createQueuedRun(batch, plan, Duration.ofMinutes(2), Map.of(), Map.of());
+        String paused = orchestrator.createQueuedRun(batch, plan, Duration.ofMinutes(2), Map.of(), Map.of());
+        String untouched = orchestrator.createQueuedRun(other, plan, Duration.ofMinutes(2), Map.of(), Map.of());
+        repository.updateRun(finished, Map.of("status", "succeeded", "tests_passed", 8));
+        repository.updateRun(paused, Map.of("status", "paused"));
+        var result = repository.findRun(finished).orElseThrow();
+
+        assertEquals(2, experiments.stop(batch).get("cancelledPendingRuns"));
+        assertEquals(result, repository.findRun(finished).orElseThrow());
+        assertEquals("cancelled", repository.findRun(queued).orElseThrow().get("status"));
+        assertEquals("never_started", repository.findRun(queued).orElseThrow().get("failure_category"));
+        assertEquals("cancelled", repository.findRun(paused).orElseThrow().get("status"));
+        assertEquals("queued", repository.findRun(untouched).orElseThrow().get("status"));
+        assertFalse(repository.prepareQueuedRun(queued));
+        assertEquals(0, experiments.stop(batch).get("cancelledPendingRuns"));
+        assertEquals("cancelled", experiments.resume(batch).get("status"));
+        experiments.stop(other);
+    }
+
+    @Test
     void oneFinishedRunCanBeCarriedIntoMultipleExperimentsWithoutExecution() {
         String sourceBatch = UUID.randomUUID().toString();
         String runId = UUID.randomUUID().toString();

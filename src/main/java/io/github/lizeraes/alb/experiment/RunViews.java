@@ -58,6 +58,12 @@ public final class RunViews {
         }).toList();
     }
 
+    public static String jdkVersion(Map<String, Object> run, JsonMapper mapper) {
+        var environment = readObject(run.get("environment_json"), mapper);
+        String compiler = blankToNull(string(environment.get("jdkVersion")));
+        return compiler != null ? compiler : blankToNull(string(environment.get("javaVersion")));
+    }
+
     public static Map<String, Object> inputParameters(Map<String, Object> configuration) {
         Map<String, Object> inputs = new LinkedHashMap<>(configuration);
         List.of("schemaVersion", "historical", "benchmarkVersion", "frameworkRevision", "taskFingerprint",
@@ -80,6 +86,9 @@ public final class RunViews {
         values.put("frameworkRevision", configuration.get("frameworkRevision"));
         values.put("taskFingerprint", configuration.get("taskFingerprint"));
         values.put("skillFingerprint", configuration.get("skillFingerprint"));
+        values.put("skillCommit", configuration.get("skillCommit"));
+        values.put("skillSourceId", configuration.get("skillSourceId"));
+        values.put("skillPath", configuration.get("skillPath"));
         values.put("promptFingerprint", configuration.get("promptFingerprint"));
         values.put("evaluatorRevision", configuration.get("evaluatorVersion"));
         values.put("environment", readObject(run.get("environment_json"), mapper));
@@ -110,7 +119,7 @@ public final class RunViews {
         return differences;
     }
 
-    private static Map<String, Object> readObject(Object value, JsonMapper mapper) {
+    static Map<String, Object> readObject(Object value, JsonMapper mapper) {
         if (value != null) {
             try {
                 Map<String, Object> parsed = mapper.readValue(String.valueOf(value), new TypeReference<>() {});

@@ -26,6 +26,7 @@ public record ExperimentRequestDto(
         String researchQuestion,
         String hypothesis,
         Map<String, List<String>> parameterSelections,
-        Boolean reuseOnly
+        Boolean reuseOnly,
+        Map<String, List<String>> languageMcp
 ) {
 }

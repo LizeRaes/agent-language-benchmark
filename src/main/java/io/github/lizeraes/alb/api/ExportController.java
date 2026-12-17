@@ -6,6 +6,7 @@ import io.github.lizeraes.alb.experiment.ExperimentParameters;
 import io.github.lizeraes.alb.experiment.RunViews;
 import io.github.lizeraes.alb.security.SecretRedactor;
 import io.github.lizeraes.alb.persistence.RunRepository;
+import io.github.lizeraes.alb.experiment.ComparisonBuilderService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,11 +28,13 @@ import java.util.stream.Collectors;
 public class ExportController {
 
     private final RunRepository repository;
+    private final ComparisonBuilderService builder;
     private final JsonMapper jsonMapper;
     private final AlbProperties properties;
 
-    public ExportController(RunRepository repository, JsonMapper jsonMapper, AlbProperties properties) {
+    public ExportController(RunRepository repository, JsonMapper jsonMapper, AlbProperties properties, ComparisonBuilderService builder) {
         this.repository = repository;
+        this.builder = builder;
         this.jsonMapper = jsonMapper;
         this.properties = properties;
     }
@@ -45,7 +48,8 @@ public class ExportController {
             @RequestParam(required = false) String language,
             @RequestParam(required = false) String agent
     ) throws Exception {
-        List<Map<String, Object>> runs = repository.listRuns(experimentId, taskId, language, agent, null, null, false, comparisonId, true);
+        List<Map<String, Object>> runs = builder.primaryEvidence(comparisonId,
+                repository.listRuns(experimentId, taskId, language, agent, null, null, false, comparisonId, true));
         List<Map<String, Object>> payload = new ArrayList<>();
         for (Map<String, Object> run : runs) {
             Map<String, Object> row = new LinkedHashMap<>(run);

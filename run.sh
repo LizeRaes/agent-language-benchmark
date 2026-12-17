@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-PORT="${PORT:-8080}"
+PORT="${PORT:-8085}"
 
 pick_java() {
   if [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
@@ -78,7 +78,7 @@ echo "  Live monitor:  http://localhost:${PORT}/live"
 echo "  API health:    http://localhost:${PORT}/api/health"
 echo
 
-if [[ "${PORT}" != "8080" ]]; then
+if [[ "${PORT}" != "8085" ]]; then
   exec mvn -q spring-boot:run -Dspring-boot.run.arguments="--server.port=${PORT}"
 fi
 exec mvn -q spring-boot:run

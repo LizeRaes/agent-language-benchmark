@@ -1,11 +1,37 @@
 package io.github.lizeraes.alb.eval;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.io.IOException;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DiffServiceTest {
+
+    @Test
+    void reconstructsSourceCountsWithoutCountingTheMavenCache(@TempDir Path dir) throws IOException {
+        Path patch = Files.writeString(dir.resolve("solution.diff"), """
+                diff --git a/src/Foo.java b/src/Foo.java
+                --- a/src/Foo.java
+                +++ b/src/Foo.java
+                @@ -1,2 +1,3 @@
+                 class Foo {
+                -}
+                +  int value;
+                +}
+                diff --git a/.maven-cache/dependency.pom b/.maven-cache/dependency.pom
+                --- /dev/null
+                +++ b/.maven-cache/dependency.pom
+                @@ -0,0 +1,3000 @@
+                +This truncated cache diff must never affect source counts.
+                """);
+        assertEquals(new DiffService.PatchCounts(2, 1, 1), DiffService.historicalCounts(patch).orElseThrow());
+        assertFalse(DiffService.dropNoise(Files.readString(patch)).contains(".maven-cache"));
+    }
 
     @Test
     void dropsBuildOutputAndKeepsSource() {

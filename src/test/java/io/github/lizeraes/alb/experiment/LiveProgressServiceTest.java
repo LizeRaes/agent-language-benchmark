@@ -180,8 +180,12 @@ class LiveProgressServiceTest {
         assertEquals(true, running.get("clockRunning"));
         assertTrue((Long) running.get("elapsedSeconds") >= 0);
 
+        service.markAgentFinished("run-a");
+        Instant ended = progress.endedAt;
+        assertTrue(ended != null);
+        assertEquals(false, service.snapshot("run-a", Map.of("status", "agent_running")).get("clockRunning"));
         service.setStatus("run-a", "evaluating", "Running hidden tests");
-        assertTrue(progress.endedAt != null);
+        assertEquals(ended, progress.endedAt);
         long frozen = (Long) service.snapshot("run-a", Map.of("status", "evaluating")).get("elapsedSeconds");
         Thread.sleep(20);
         assertEquals(frozen, service.snapshot("run-a", Map.of("status", "evaluating")).get("elapsedSeconds"));

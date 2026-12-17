@@ -6,7 +6,8 @@ type Overview = {
   version: string;
   attribution: string;
   totalRuns: number;
-  activeRuns: number;
+  runningRuns: number;
+  queuedRuns: number;
   successRate: { successes: number; attempts: number; rate: number | null; exploratory: boolean };
   tokens: { median: number | null; n: number };
   costUsd: { median: number | null; n: number };
@@ -62,12 +63,13 @@ export default function OverviewPage() {
         {data.backup?.lastAt ? ` · DB backup ${data.backup.lastAt}` : " · DB backup pending"}
       </p>
       <div className="grid cards">
+        <div className="card"><div className="metric">{data.runningRuns}<small>Runs in progress</small></div></div>
+        <div className="card"><div className="metric">{data.queuedRuns}<small>Runs in queue</small></div></div>
         <div className="card"><div className="metric">{data.totalRuns}<small>Total runs</small></div></div>
         <div className="card"><div className="metric">{rate}<small>Success rate · {data.successRate.successes}/{data.successRate.attempts}</small></div></div>
         <div className="card"><div className="metric">{fmt(data.tokens.median)}<small>Median tokens</small></div></div>
         <div className="card"><div className="metric">{fmt(data.costUsd.median)}<small>Median cost (USD)</small></div></div>
         <div className="card"><div className="metric">{fmt(data.agentTimeMs.median)}<small>Median agent time (ms)</small></div></div>
-        <div className="card"><div className="metric">{data.activeRuns}<small>Current jobs</small></div></div>
       </div>
       <div className="card" style={{ marginTop: 16 }}>
         <h2>Comparisons</h2>

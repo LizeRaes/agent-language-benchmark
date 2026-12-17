@@ -5,6 +5,7 @@ import io.github.lizeraes.alb.catalog.TaskCatalog;
 import io.github.lizeraes.alb.artifact.ArtifactStore;
 import io.github.lizeraes.alb.security.SecretRedactor;
 import java.nio.charset.StandardCharsets;
+import io.github.lizeraes.alb.experiment.CodexToolActivity;
 import io.github.lizeraes.alb.experiment.ExperimentLabel;
 import io.github.lizeraes.alb.experiment.ExperimentService;
 import io.github.lizeraes.alb.experiment.LiveProgressService;
@@ -88,13 +89,24 @@ public class RunController {
         List<Map<String, Object>> events = repository.eventsFor(id);
         List<String> payloads = new ArrayList<>();
         List<Map<String, Object>> timeline = new ArrayList<>();
+        var toolActivity = "codex".equals(run.get("agent")) ? new CodexToolActivity(jsonMapper) : null;
         for (Map<String, Object> event : events) {
             Map<String, Object> row = new LinkedHashMap<>(event);
             String payload = event.get("payload_json") == null ? "" : String.valueOf(event.get("payload_json"));
             payloads.add(payload);
-            String readable = live.extractReadable(payload);
-            row.put("readable", readable);
+            boolean tool = toolActivity != null && toolActivity.observe(((Number) event.get("seq")).longValue(), payload);
+            row.put("readable", tool ? null : live.extractReadable(payload));
             timeline.add(row);
+        }
+        if (toolActivity != null) {
+            var calls = toolActivity.bySequence();
+            for (var row : timeline) {
+                var call = calls.get(((Number) row.get("seq")).longValue());
+                if (call != null) {
+                    row.put("toolActivity", call);
+                    row.put("readable", live.extractReadable(String.valueOf(row.get("payload_json"))));
+                }
+            }
         }
         Map<String, Object> configuration = RunViews.configuration(run, jsonMapper);
         body.put("inputParameters", RunViews.inputParameters(configuration));

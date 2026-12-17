@@ -99,7 +99,12 @@ public class PerformanceMeasureService {
                 unique.put(runId, true);
             }
         }
-        List<String> ordered = new ArrayList<>(unique.keySet());
+        List<String> ordered = unique.keySet().stream()
+                .filter(id -> repository.findRun(id).map(row -> skipReason(row) == null).orElse(false))
+                .toList();
+        if (ordered.isEmpty()) {
+            throw new IllegalArgumentException("The selected runs have no measurable stored program with a configured performance command.");
+        }
         String jobId = UUID.randomUUID().toString();
         Job job = new Job(jobId, "running", ordered.size(), 0, 0, null, "Starting", new ArrayList<>());
         jobs.put(jobId, job);
@@ -153,8 +158,9 @@ public class PerformanceMeasureService {
             item.put("run_number", row.get("run_number"));
             item.put("batch_number", row.get("batch_number"));
             item.put("batch_run_number", row.get("batch_run_number"));
-            item.put("eligible", eligible(runId) != null);
-            item.put("skipReason", eligible(runId) == null ? skipReason(row) : null);
+            String skip = skipReason(row);
+            item.put("eligible", skip == null);
+            item.put("skipReason", skip);
             List<Map<String, Object>> sessions = decorateSessions(runId);
             item.put("sessions", sessions);
             item.put("lastSession", sessions.isEmpty() ? null : sessions.get(0));
@@ -226,9 +232,9 @@ public class PerformanceMeasureService {
 
     private SessionResult measureExisting(String runId, PerformanceSettings settings, CancellationToken cancellation) throws Exception {
         Map<String, Object> run = repository.findRun(runId).orElseThrow(() -> new IllegalArgumentException("Unknown run"));
-        String skip = eligible(runId);
-        if (skip == null) {
-            throw new IllegalStateException(skipReason(run));
+        String skip = skipReason(run);
+        if (skip != null) {
+            throw new IllegalStateException(skip);
         }
         TaskDefinition task = catalog.require(String.valueOf(run.get("task_id")));
         LanguageId language = LanguageId.fromId(String.valueOf(run.get("language")));
@@ -340,32 +346,27 @@ public class PerformanceMeasureService {
         repository.replaceMetrics(runId, next);
     }
 
-    private String eligible(String runId) {
-        Map<String, Object> run = repository.findRun(runId).orElse(null);
-        if (run == null) {
-            return null;
-        }
-        Object workspace = run.get("workspace_path");
-        if (workspace == null || String.valueOf(workspace).isBlank() || !Files.isDirectory(workspaces.existing(String.valueOf(run.get("id")), "agent"))) {
-            return null;
-        }
-        String status = String.valueOf(run.getOrDefault("status", ""));
-        if ("skipped".equals(status) || "invalid".equals(status) || "queued".equals(status)
-                || "preparing".equals(status) || "agent_running".equals(status)) {
-            return null;
-        }
-        return runId;
-    }
-
     private String skipReason(Map<String, Object> run) {
-        Object workspace = run.get("workspace_path");
-        if (workspace == null || String.valueOf(workspace).isBlank()) {
-            return "No stored workspace — the agent never produced code.";
+        String status = String.valueOf(run.getOrDefault("status", ""));
+        if (!List.of("succeeded", "failed", "timed_out", "cancelled").contains(status)) {
+            return "Run is not finished far enough to measure.";
         }
-        if (!Files.isDirectory(workspaces.existing(String.valueOf(run.get("id")), "agent"))) {
-            return "Workspace directory is missing.";
+        String taskId = String.valueOf(run.get("task_id"));
+        var task = catalog.find(taskId).orElse(null);
+        if (task == null) {
+            return "Task definition is unavailable.";
         }
-        return "Run is not finished far enough to measure.";
+        var languageSpec = task.languages().entrySet().stream()
+                .filter(entry -> entry.getKey().id().equals(run.get("language"))).map(Map.Entry::getValue)
+                .findFirst().orElse(null);
+        if (languageSpec == null || languageSpec.performanceCommand() == null || languageSpec.performanceCommand().isBlank()) {
+            return "No performance harness for this task and language.";
+        }
+        String runId = String.valueOf(run.get("id"));
+        if (!Files.isDirectory(workspaces.existing(runId, "agent")) && !Files.isDirectory(workspaces.existing(runId, "eval"))) {
+            return "Stored workspace is unavailable.";
+        }
+        return null;
     }
 
     private Path evalWorkspace(Map<String, Object> run, TaskDefinition task, LanguageId language) throws Exception {

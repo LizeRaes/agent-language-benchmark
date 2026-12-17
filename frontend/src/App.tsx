@@ -3,10 +3,12 @@ import { NavLink, Route, Routes } from "react-router-dom";
 import { formatUsd, getJson } from "./api";
 import OverviewPage from "./pages/OverviewPage";
 import SetupPage from "./pages/SetupPage";
+import DesignComparisonPage from "./pages/DesignComparisonPage";
 import ResultsPage from "./pages/ResultsPage";
 import RunPage from "./pages/RunPage";
 import AgentsPage from "./pages/AgentsPage";
 import TasksPage from "./pages/TasksPage";
+import ToolingPage from "./pages/ToolingPage";
 import LivePage from "./pages/LivePage";
 import RunsPage from "./pages/RunsPage";
 import BatchesPage from "./pages/BatchesPage";
@@ -28,16 +30,20 @@ export default function App() {
           Agentic Language Benchmark
           <span>Local research dashboard</span>
         </div>
-        <nav>
+        <nav aria-label="Workspace">
           <NavLink to="/" end>Overview</NavLink>
+          <NavLink to="/setup"><span className="nav-play" aria-hidden="true" /><span>Launch batch</span></NavLink>
+          <NavLink to="/design"><span className="nav-emoji" aria-hidden="true">🧪</span> Design comparison</NavLink>
           <NavLink to="/live"><span className="nav-emoji" aria-hidden="true">👀</span> Live monitor</NavLink>
           <NavLink to="/runs"><span className="nav-emoji" aria-hidden="true">✅</span> Runs</NavLink>
           <NavLink to="/batches"><span className="nav-emoji" aria-hidden="true">📦</span> Batches</NavLink>
-          <NavLink to="/tasks"><span className="nav-emoji" aria-hidden="true">🗂️</span> Tasks</NavLink>
-          <NavLink to="/agents"><span className="nav-emoji" aria-hidden="true">🤖</span> Agents</NavLink>
-          <NavLink to="/setup"><span className="nav-play" aria-hidden="true" /><span>Launch batch</span></NavLink>
           <NavLink to="/performance"><span className="nav-emoji" aria-hidden="true">⏱</span> Performance</NavLink>
           <NavLink to="/results"><span className="nav-emoji" aria-hidden="true">📊</span> Comparisons</NavLink>
+        </nav>
+        <nav className="sidebar-config" aria-label="Configuration">
+          <NavLink to="/agents"><span className="nav-emoji" aria-hidden="true">🤖</span> Agents</NavLink>
+          <NavLink to="/tasks"><span className="nav-emoji" aria-hidden="true">🗂️</span> Coding tasks</NavLink>
+          <NavLink to="/tooling"><span className="nav-emoji" aria-hidden="true">🛠️</span> Skills / MCP / Tools</NavLink>
         </nav>
         <SidebarSpend />
       </aside>
@@ -48,7 +54,9 @@ export default function App() {
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/batches" element={<BatchesPage />} />
           <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/tooling" element={<ToolingPage />} />
           <Route path="/setup" element={<SetupPage />} />
+          <Route path="/design" element={<DesignComparisonPage />} />
           <Route path="/performance" element={<PerformancePage />} />
           <Route path="/results" element={<ResultsPage />} />
           <Route path="/results/:comparisonId" element={<ResultsPage />} />

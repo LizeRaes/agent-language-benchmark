@@ -6,37 +6,34 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.io.IOException;
+import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.ArrayList;
 import java.util.List;
 
 @Component
 public class DiffService {
 
-    private static final List<String> SOURCE_PATHSPEC = List.of(
-            "--", ".",
-            ":(exclude)target",
-            ":(exclude)node_modules",
-            ":(exclude)dist",
-            ":(exclude)build",
-            ":(exclude)**/*.class",
-            ":(exclude)**/*.pyc",
-            ":(exclude)**/__pycache__",
-            ":(exclude)**/surefire-reports"
-    );
+    private static final List<String> NOISE_DIRECTORIES = List.of("target", "node_modules", "dist", "build",
+            "__pycache__", ".venv", "surefire-reports", ".maven-cache", ".m2", ".gradle", ".npm", ".pytest_cache", ".ruff_cache");
+    private static final List<String> NOISE_EXTENSIONS = List.of(".class", ".pyc", ".jar", ".wasm");
+    private static final Pattern HUNK = Pattern.compile("^@@ -[0-9]+(?:,([0-9]+))? \\+[0-9]+(?:,([0-9]+))? @@.*");
 
     public DiffStats capture(Path workspace) {
         return capture(workspace, true);
     }
 
     public DiffStats capture(Path workspace, boolean includeFullDiff) {
-        run(workspace, List.of("git", "add", "-N", "."));
+        run(workspace, git("add", "-N"));
         String diff = run(workspace, git("diff", "--stat", "HEAD"));
         String numstat = run(workspace, git("diff", "--numstat", "HEAD"));
         int added = 0;
         int removed = 0;
         int files = 0;
         for (String line : numstat.split("\n")) {
-            String[] parts = line.split("\\s+");
+            String[] parts = line.split("\\t", 3);
             if (parts.length >= 3 && !noisePath(parts[parts.length - 1])) {
                 added += parse(parts[0]);
                 removed += parse(parts[1]);
@@ -52,19 +49,46 @@ public class DiffService {
             return false;
         }
         String normalized = path.replace('\\', '/');
-        if (normalized.startsWith("a/") || normalized.startsWith("b/")) {
-            normalized = normalized.substring(2);
-        }
-        return normalized.contains("/target/") || normalized.startsWith("target/")
-                || normalized.contains("/node_modules/") || normalized.startsWith("node_modules/")
-                || normalized.contains("/dist/") || normalized.startsWith("dist/")
-                || normalized.contains("/build/")
-                || normalized.contains("/__pycache__/")
-                || normalized.contains("/surefire-reports/")
-                || normalized.endsWith(".class")
-                || normalized.endsWith(".pyc")
-                || normalized.endsWith(".jar");
+        return java.util.Arrays.stream(normalized.split("/")).anyMatch(NOISE_DIRECTORIES::contains)
+                || NOISE_EXTENSIONS.stream().anyMatch(normalized::endsWith);
     }
+
+    /** Repair saved metrics only when the patch contains excluded files and complete source hunks. */
+    static Optional<PatchCounts> historicalCounts(Path patch) throws IOException {
+        int added = 0, removed = 0, files = 0, oldLeft = 0, newLeft = 0;
+        boolean sawNoise = false;
+        boolean source = false;
+        try (BufferedReader reader = Files.newBufferedReader(patch)) {
+            for (String line; (line = reader.readLine()) != null;) {
+                if (line.startsWith("diff --git ")) {
+                    if (oldLeft != 0 || newLeft != 0) return Optional.empty();
+                    String path = pathOf(line);
+                    if (path.isBlank()) return Optional.empty();
+                    source = !noisePath(path);
+                    if (source) files++;
+                    else sawNoise = true;
+                } else if (source && line.startsWith("@@ ")) {
+                    if (oldLeft != 0 || newLeft != 0) return Optional.empty();
+                    var header = HUNK.matcher(line);
+                    if (!header.matches()) return Optional.empty();
+                    oldLeft = header.group(1) == null ? 1 : Integer.parseInt(header.group(1));
+                    newLeft = header.group(2) == null ? 1 : Integer.parseInt(header.group(2));
+                } else if (source && (oldLeft != 0 || newLeft != 0) && !line.isEmpty()) {
+                    switch (line.charAt(0)) {
+                        case '+' -> { added++; newLeft--; }
+                        case '-' -> { removed++; oldLeft--; }
+                        case ' ' -> { oldLeft--; newLeft--; }
+                        case '\\' -> { }
+                        default -> { return Optional.empty(); }
+                    }
+                    if (oldLeft < 0 || newLeft < 0) return Optional.empty();
+                }
+            }
+        }
+        return sawNoise && oldLeft == 0 && newLeft == 0 ? Optional.of(new PatchCounts(added, removed, files)) : Optional.empty();
+    }
+
+    record PatchCounts(int added, int removed, int files) {}
 
     static String dropNoise(String fullDiff) {
         if (fullDiff == null || fullDiff.isBlank()) {
@@ -137,7 +161,10 @@ public class DiffService {
         List<String> command = new ArrayList<>();
         command.add("git");
         command.addAll(List.of(args));
-        command.addAll(SOURCE_PATHSPEC);
+        command.add("--");
+        command.add(".");
+        NOISE_DIRECTORIES.forEach(name -> command.add(":(exclude,glob)**/" + name + "/**"));
+        NOISE_EXTENSIONS.forEach(suffix -> command.add(":(exclude,glob)**/*" + suffix));
         return command;
     }
 

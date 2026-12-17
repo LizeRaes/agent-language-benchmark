@@ -20,7 +20,7 @@ export type DiffFile = {
 
 export function isNoisePath(path: string): boolean {
   const normalized = path.replaceAll("\\", "/");
-  return /(?:^|\/)(target|node_modules|dist|build|__pycache__|\.venv|surefire-reports)(?:\/|$)/.test(normalized)
+  return /(?:^|\/)(target|node_modules|dist|build|__pycache__|\.venv|surefire-reports|\.maven-cache|\.m2|\.gradle|\.npm|\.pytest_cache|\.ruff_cache)(?:\/|$)/.test(normalized)
       || /\.(class|pyc|jar|wasm)$/.test(normalized);
 }
 
@@ -30,13 +30,13 @@ export function parseUnifiedDiff(raw: string): { files: DiffFile[]; hidden: numb
   const files: DiffFile[] = [];
   let hidden = 0;
   for (const chunk of chunks) {
-    const file = parseFile(chunk);
-    if (!file) continue;
-    if (isNoisePath(file.path)) {
+    const path = filePath(chunk);
+    if (!path) continue;
+    if (isNoisePath(path)) {
       hidden += 1;
       continue;
     }
-    files.push(file);
+    files.push(parseFile(chunk, path));
   }
   return { files, hidden };
 }
@@ -47,14 +47,17 @@ export function pathParts(path: string): { dir: string; name: string } {
   return { dir: path.slice(0, slash + 1), name: path.slice(slash + 1) };
 }
 
-function parseFile(chunk: string): DiffFile | null {
+function filePath(chunk: string): string {
   const git = chunk.match(/^diff --git a\/(.+?) b\/(.+)$/m);
   const plus = chunk.match(/^\+\+\+ (?:b\/)?(.+)$/m);
   const minus = chunk.match(/^--- (?:a\/)?(.+)$/m);
   let path = git?.[2] || "";
   if (plus && plus[1] !== "/dev/null") path = plus[1];
   else if (minus && minus[1] !== "/dev/null") path = minus[1];
-  if (!path) return null;
+  return path;
+}
+
+function parseFile(chunk: string, path: string): DiffFile {
   const binary = /Binary files /.test(chunk);
   const hunks: DiffHunk[] = [];
   let added = 0;

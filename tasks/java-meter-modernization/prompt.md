@@ -1,0 +1,1 @@
+Modernize an existing Java 8 Maven project to JDK 21 while preserving the meter-report API and behavior. Begin by running the existing tests. Check the build, model, and I/O separately, then document the migration and how to run the tests. Keep runtime dependencies at zero and use stable JDK features.

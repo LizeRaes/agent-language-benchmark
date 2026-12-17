@@ -27,6 +27,8 @@ public class EnvironmentManifest {
         env.put("osVersion", System.getProperty("os.version"));
         env.put("osArch", System.getProperty("os.arch"));
         env.put("javaVersion", System.getProperty("java.version"));
+        String compiler = version("javac", "-version");
+        if (compiler.startsWith("javac ")) env.put("jdkVersion", compiler.substring("javac ".length()).strip());
         env.put("javaVendor", System.getProperty("java.vendor"));
         env.put("userLanguage", System.getProperty("user.language"));
         env.put("availableProcessors", Runtime.getRuntime().availableProcessors());

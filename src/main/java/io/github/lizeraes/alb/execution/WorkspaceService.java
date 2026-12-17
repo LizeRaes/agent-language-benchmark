@@ -102,6 +102,7 @@ public class WorkspaceService {
                 } else {
                     Files.createDirectories(target.getParent());
                     Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING);
+                    if (Files.isExecutable(path)) target.toFile().setExecutable(true, true);
                 }
             }
         }
@@ -109,17 +110,24 @@ public class WorkspaceService {
 
     private void installSkill(Path workspace, LanguageSkill skill) throws IOException {
         List<Path> destinations = List.of(
-                workspace.resolve(".agents").resolve("skills").resolve(skill.id()),
-                workspace.resolve(".claude").resolve("skills").resolve(skill.id()),
-                workspace.resolve(".cursor").resolve("skills").resolve(skill.id())
+                workspace.resolve(".agents").resolve("skills").resolve(skill.workspaceDirectory()),
+                workspace.resolve(".claude").resolve("skills").resolve(skill.workspaceDirectory()),
+                workspace.resolve(".cursor").resolve("skills").resolve(skill.workspaceDirectory())
         );
         for (Path destination : destinations) {
             Files.createDirectories(destination);
             if (skill.directory()) {
-                copyTree(skill.source(), destination, path -> true);
+                Path rules = skill.source().resolve(LanguageSkill.CODEX_RULES);
+                copyTree(skill.source(), destination, path -> !path.startsWith(rules));
             } else {
                 Files.copy(skill.source(), destination.resolve("SKILL.md"), StandardCopyOption.REPLACE_EXISTING);
             }
+        }
+        if (skill.directory() && skill.git() != null && skill.git().rulesPath() != null && !skill.git().rulesPath().isBlank()) {
+            String basename = Path.of(skill.git().rulesPath()).getFileName().toString();
+            Path target = workspace.resolve(".codex").resolve("rules").resolve(basename);
+            Files.createDirectories(target.getParent());
+            Files.copy(skill.source().resolve(LanguageSkill.CODEX_RULES).resolve(basename), target);
         }
     }
 

@@ -9,6 +9,7 @@
     "customer-id-refactor",
     "inventory-oversell",
     "archive-extract",
-    "order-rules-extension"
+    "order-rules-extension",
+    "java-meter-modernization"
   ]
 }

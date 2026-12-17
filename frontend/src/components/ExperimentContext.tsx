@@ -1,3 +1,5 @@
+import ParameterValue from "./ParameterValue";
+
 export type ContextValue = {
   label: string;
   values: unknown[];
@@ -16,7 +18,7 @@ export default function ExperimentContext({ context, provenance = [] }: {
 }) {
   return (
     <div>
-      <div className="two">
+      <div className="experiment-context-columns">
         <ContextList title="Fixed parameters" entries={context.fixed} />
         <ContextList title="Varying parameters" entries={context.varying} />
       </div>
@@ -43,7 +45,9 @@ function ContextList({ title, entries }: { title?: string; entries: ContextValue
             <div key={entry.label}>
               <dt>{entry.label}</dt>
               <dd>
-                {entry.values.length ? entry.values.map(valueLabel).join(" · ") : "Unknown"}
+                {entry.values.length > 1
+                  ? entry.values.map((value, index) => <ParameterValue key={index} label={valueLabel(value)} />)
+                  : entry.values.length === 1 ? valueLabel(entry.values[0]) : "Unknown"}
                 {entry.incomplete && entry.values.length > 0 ? " · Some values unknown" : null}
               </dd>
             </div>
